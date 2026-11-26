@@ -1183,6 +1183,7 @@ a.btn-line{text-decoration:none}
       <button id="outageBtn" title="Toggle outage layer">⚡</button>
       <button id="targetBtn" title="Target areas + sold-home zones">🎯</button>
       <button id="routeBtn" title="Optimized walking route through my New pins + leads">🧭</button>
+      <button id="ownerRouteBtn" title="Route every New Owner in a city">🔑</button>
       <button id="teamBtn" title="Live team map + coverage">👥</button>
       <button id="lassoBtn" title="Lasso an area → assign to a rep (admin)">✏️</button>
     </div>
@@ -5106,46 +5107,127 @@ function fillFromOverpass(d,poly,repId){
   if(made){ try{ map.fitBounds(polyBounds(poly)); }catch(e){} toast('<b>'+made+' New pin'+(made>1?'s':'')+'</b> dropped for '+esc(nfo.name)+(skip?(' · '+skip+' already mapped'):''),null,null,4500); }
   else { cancelLasso(); toast(skip?('All '+skip+' addresses there are already on the map'):'No house numbers found there — OpenStreetMap may not have them for this block. You can still tap to add doors.',null,null,5500); }
 }
-function buildRoute(){
-  if(!map){toast('Open the map first');return;}
-  var leads=state.knocks.filter(function(k){return (k.disp==='new'||k.disp==='lead'||k.disp==='newowner'||k.disp==='newhome')&&k.lat!=null&&k.repId===state.currentRepId;});
-  if(!leads.length){toast('No doors to route — lasso an area to drop New pins, or import leads first');return;}
-  clearRoute();
-  var ctr=map.getCenter(); var start=curPos||{lat:ctr.lat(),lng:ctr.lng()};
-  var remaining=leads.slice(), order=[], cur=start, cap=Math.min(remaining.length,40);
-  for(var i=0;i<cap;i++){
+/* Nearest-stop order from a start point, then a 2-opt pass that uncrosses the path (capped for speed on big lists). */
+function orderStops(stops,start){
+  var remaining=stops.slice(), order=[], cur=start;
+  while(remaining.length){
     var bi=0,bd=Infinity;
     for(var j=0;j<remaining.length;j++){var dd=distM(cur.lat,cur.lng,remaining[j].lat,remaining[j].lng);if(dd<bd){bd=dd;bi=j;}}
-    var nx=remaining.splice(bi,1)[0]; order.push({k:nx,legM:bd}); cur=nx;
+    cur=remaining.splice(bi,1)[0]; order.push(cur);
   }
+  var pts=[start].concat(order), n=pts.length, d=function(a,b){return distM(a.lat,a.lng,b.lat,b.lng);};
+  if(n>3&&n<=400){
+    var t0=Date.now(), improved=true;
+    while(improved&&Date.now()-t0<600){
+      improved=false;
+      for(var a=0;a<n-2;a++)for(var b=a+2;b<n-1;b++){
+        if(d(pts[a],pts[a+1])+d(pts[b],pts[b+1])-d(pts[a],pts[b])-d(pts[a+1],pts[b+1])>0.5){
+          var seg=pts.slice(a+1,b+1).reverse(); Array.prototype.splice.apply(pts,[a+1,seg.length].concat(seg)); improved=true;
+        }
+      }
+    }
+  }
+  var out=[]; for(var k=1;k<n;k++)out.push({k:pts[k],legM:d(pts[k-1],pts[k])});
+  return out;
+}
+function drawRoute(order,start,opts){
+  clearRoute();
   var path=[{lat:start.lat,lng:start.lng}].concat(order.map(function(e){return {lat:e.k.lat,lng:e.k.lng};}));
   routeLayer.push(new google.maps.Polyline({path:path,map:map,strokeColor:'#00AEEF',strokeOpacity:.9,strokeWeight:3,geodesic:true,zIndex:1400}));
   routeLayer.push(new google.maps.Marker({position:{lat:start.lat,lng:start.lng},map:map,zIndex:1500,
     icon:{path:google.maps.SymbolPath.CIRCLE,scale:6,fillColor:'#fff',fillOpacity:1,strokeColor:'#00AEEF',strokeWeight:3},title:'Start'}));
   order.forEach(function(e,idx){
-    routeLayer.push(new google.maps.Marker({position:{lat:e.k.lat,lng:e.k.lng},map:map,zIndex:1600,
+    var mk=new google.maps.Marker({position:{lat:e.k.lat,lng:e.k.lng},map:map,zIndex:1600,
       label:{text:String(idx+1),color:'#04121f',fontSize:'12px',fontWeight:'700'},
       icon:{path:google.maps.SymbolPath.CIRCLE,scale:13,fillColor:'#FFD700',fillOpacity:1,strokeColor:'#04121f',strokeWeight:2},
-      title:'Stop '+(idx+1)+(e.k.address?' · '+e.k.address:'')}));
+      title:'Stop '+(idx+1)+(e.k.address?' · '+e.k.address:'')});
+    mk.addListener('click',function(){openKnockSheet(e.k.id);});
+    routeLayer.push(mk);
   });
   var b=new google.maps.LatLngBounds(); path.forEach(function(p){b.extend(p);}); map.fitBounds(b);
-  routeSheet(order,start);
+  routeSheet(order,start,opts||{});
 }
-function routeSheet(order,start){
+function buildRoute(){
+  if(!map){toast('Open the map first');return;}
+  var leads=state.knocks.filter(function(k){return (k.disp==='new'||k.disp==='lead'||k.disp==='newowner'||k.disp==='newhome')&&k.lat!=null&&k.repId===state.currentRepId;});
+  if(!leads.length){toast('No doors to route — lasso an area to drop New pins, or import leads first');return;}
+  var ctr=map.getCenter(); var start=curPos||{lat:ctr.lat(),lng:ctr.lng()};
+  leads.sort(function(a,b){return distM(start.lat,start.lng,a.lat,a.lng)-distM(start.lat,start.lng,b.lat,b.lng);});
+  drawRoute(orderStops(leads.slice(0,40),start),start,{title:'Optimized route',mode:'walking'});
+}
+/* ── New Owner route by city ── */
+function cityOf(addr){
+  var parts=String(addr||'').split(',').map(function(x){return x.trim();}).filter(Boolean);
+  if(parts.length<2)return '';
+  var last=parts[parts.length-1];
+  if(/^[A-Z]{2}(\s+\d{5}(-\d{4})?)?$/i.test(last)&&parts.length>=3)return parts[parts.length-2];
+  var m=last.match(/^(.+?)\s+[A-Z]{2}\s+\d{5}/i); if(m)return m[1];
+  return parts.length>=3?parts[parts.length-2]:'';
+}
+function ownersByCity(){
+  var by={};
+  state.knocks.forEach(function(k){
+    if(k.disp!=='newowner')return;
+    var c=cityOf(k.address); if(!c)return;
+    var key=c.toLowerCase(), g=by[key]||(by[key]={name:c,all:[],pinned:[]});
+    g.all.push(k); if(k.lat!=null&&k.lng!=null)g.pinned.push(k);
+  });
+  return Object.keys(by).map(function(key){return by[key];}).sort(function(a,b){return b.all.length-a.all.length||a.name.localeCompare(b.name);});
+}
+function pickOwnerRouteCity(){
+  if(!map){toast('Map is still loading — try again in a moment');return;}
+  var cities=ownersByCity();
+  if(!cities.length){toast('No New Owner records yet');return;}
+  var btns=cities.map(function(c,i){
+    var wait=c.all.length-c.pinned.length;
+    return '<button class="btn-line or-city" data-i="'+i+'" style="display:flex;justify-content:space-between;align-items:center;width:100%;margin-bottom:7px;text-align:left">'+
+      '<span>🔑 '+esc(c.name)+'</span><span style="opacity:.75;font-size:12px">'+c.all.length+' owner'+(c.all.length>1?'s':'')+(wait?' · '+wait+' locating':'')+'</span></button>';
+  }).join('');
+  openSheet('<div class="sheet-title">🔑 New Owner route</div>'+
+    '<div class="sheet-desc">Pick a city — every New Owner there gets mapped into one driving route.</div>'+
+    '<div style="max-height:52vh;overflow:auto">'+btns+'</div>'+
+    '<button class="btn-line" style="margin-top:8px" onclick="closeSheet()">Cancel</button>');
+  $$('.or-city',sheetEl).forEach(function(b){ b.onclick=function(){ var c=cities[+b.dataset.i]; closeSheet(); setTimeout(function(){buildOwnerRoute(c);},80); }; });
+}
+function buildOwnerRoute(c){
+  var missing=c.all.filter(function(k){return k.lat==null||k.lng==null;});
+  if(missing.length&&typeof geocodeLeads==='function')geocodeLeads(missing);
+  if(!c.pinned.length){toast('<b>'+esc(c.name)+'</b> — locating '+missing.length+' address'+(missing.length>1?'es':'')+' now. Try again in a minute.',null,null,5000);return;}
+  var cLat=0,cLng=0; c.pinned.forEach(function(k){cLat+=k.lat;cLng+=k.lng;}); cLat/=c.pinned.length; cLng/=c.pinned.length;
+  var start;
+  if(curPos&&distM(curPos.lat,curPos.lng,cLat,cLng)<40000)start={lat:curPos.lat,lng:curPos.lng};
+  else{ /* not in town yet: start at the owner on the outer edge nearest you, so the route sweeps across the city once */
+    var from=curPos||{lat:cLat,lng:cLng}, edge=c.pinned.slice().sort(function(a,b){return distM(from.lat,from.lng,a.lat,a.lng)-distM(from.lat,from.lng,b.lat,b.lng);})[0];
+    start={lat:edge.lat,lng:edge.lng}; }
+  drawRoute(orderStops(c.pinned,start),start,{title:c.name+' New Owners',mode:'driving',pending:missing.length});
+}
+function routeSheet(order,start,opts){
+  opts=opts||{}; var mode=opts.mode||'walking';
   var total=order.reduce(function(a,e){return a+(e.legM||0);},0);
   var rows=order.map(function(e,idx){var k=e.k,dest=k.lat+','+k.lng;
+    var sold=(k.disp==='newowner'&&(k.soldDate||k.soldPrice!=null))?' · sold '+(k.soldDate?fmtSoldDate(k.soldDate):'')+(k.soldPrice!=null?' '+money(k.soldPrice):''):'';
     return '<div class="rt-row"><span class="rt-n">'+(idx+1)+'</span>'+
       '<div class="rt-body"><div class="rt-name">'+esc(k.address||('📍 '+k.lat.toFixed(4)+', '+k.lng.toFixed(4)))+'</div>'+
-      '<div class="rt-meta">'+fmtDist(e.legM||0)+' from last stop</div></div>'+
-      '<a class="pa-btn" href="https://www.google.com/maps/dir/?api=1&destination='+dest+'&travelmode=walking" target="_blank" rel="noopener">🧭</a></div>';
+      '<div class="rt-meta">'+fmtDist(e.legM||0)+' from last stop'+esc(sold)+'</div></div>'+
+      '<a class="pa-btn" href="https://www.google.com/maps/dir/?api=1&destination='+dest+'&travelmode='+mode+'" target="_blank" rel="noopener">🧭</a></div>';
   }).join('');
-  var wp=order.slice(0,10), origin=start.lat+','+start.lng, last=wp[wp.length-1].k;
-  var mid=wp.slice(0,-1).map(function(e){return e.k.lat+','+e.k.lng;}).join('|');
-  var fullUrl='https://www.google.com/maps/dir/?api=1&origin='+origin+'&destination='+(last.lat+','+last.lng)+(mid?'&waypoints='+encodeURIComponent(mid):'')+'&travelmode=walking';
+  /* Google Maps links take up to 9 waypoints + a destination, so long routes open as numbered legs */
+  var legs=[], LEG=10, prev=start;
+  for(var i=0;i<order.length;i+=LEG){
+    var wp=order.slice(i,i+LEG), last=wp[wp.length-1].k;
+    var mid=wp.slice(0,-1).map(function(e){return e.k.lat+','+e.k.lng;}).join('|');
+    legs.push({from:i+1,to:i+wp.length,url:'https://www.google.com/maps/dir/?api=1&origin='+prev.lat+','+prev.lng+'&destination='+(last.lat+','+last.lng)+(mid?'&waypoints='+encodeURIComponent(mid):'')+'&travelmode='+mode});
+    prev=last;
+  }
+  var legBtns=legs.map(function(L,n){
+    return '<a class="btn" href="'+L.url+'" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none;margin-bottom:6px">📲 '+
+      (legs.length>1?'Leg '+(n+1)+' · stops '+L.from+'–'+L.to:'Open route in Google Maps')+'</a>';
+  }).join('');
   openSheet(
-    '<div class="sheet-title">🧭 Optimized route · '+order.length+' stops</div>'+
-    '<div class="sheet-desc">Nearest-stop order from where you are · ~'+fmtDist(total)+' walking between doors.</div>'+
-    '<a class="btn" href="'+fullUrl+'" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none">📲 Open walk in Google Maps</a>'+
+    '<div class="sheet-title">🧭 '+esc(opts.title||'Optimized route')+' · '+order.length+' stops</div>'+
+    '<div class="sheet-desc">Shortest-path order · ~'+fmtDist(total)+' '+(mode==='driving'?'driving':'walking')+' between stops'+
+      (opts.pending?' · '+opts.pending+' more still locating — rebuild in a minute to add them':'')+'.</div>'+
+    legBtns+
     '<div class="rt-list" style="margin-top:10px">'+rows+'</div>'+
     '<button class="btn-line" id="rtClear" style="margin-top:10px">Clear route</button>'+
     '<button class="btn-line" style="margin-top:8px" onclick="closeSheet()">Close</button>'
@@ -7569,6 +7651,7 @@ function init(){
     toast(outageVisible?'Outage layer on':'Outage layer hidden');
   };
   $('#routeBtn').onclick=buildRoute;
+  $('#ownerRouteBtn').onclick=pickOwnerRouteCity;
   var _tb=$('#teamBtn'); if(_tb)_tb.onclick=toggleTeamLayer;
   var _lb=$('#lassoBtn'); if(_lb)_lb.onclick=startLasso;
   $('#outageBtn').classList.add('on');
