@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://*.gstatic.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.googleapis.com https://*.gstatic.com; font-src 'self' data: https://fonts.gstatic.com https://*.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://api.open-meteo.com https://wttr.in https://speed.cloudflare.com https://overpass-api.de https://overpass.kumi.systems https://maps.googleapis.com https://*.supabase.co https://*.googleapis.com https://*.google.com https://*.gstatic.com https://*.ggpht.com; worker-src 'self' blob: https://*.googleapis.com; child-src 'self' blob: https://*.google.com; frame-src 'self' https://*.google.com https://*.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://*.gstatic.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.googleapis.com https://*.gstatic.com; font-src 'self' data: https://fonts.gstatic.com https://*.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://api.open-meteo.com https://wttr.in https://speed.cloudflare.com https://overpass-api.de https://overpass.kumi.systems https://maps.googleapis.com https://*.supabase.co https://*.googleapis.com https://*.google.com https://*.gstatic.com https://*.ggpht.com; worker-src 'self' blob: https://*.googleapis.com; manifest-src 'self' blob:; child-src 'self' blob: https://*.google.com; frame-src 'self' https://*.google.com https://*.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <style id="krFrameGuard">html{display:none!important}</style>
@@ -2720,6 +2720,11 @@ window.gmapsInit=function(){
   try{geocoder=new google.maps.Geocoder();}catch(e){}
   if(mapWanted)buildMap();
 };
+/* Google calls this when the API key is rejected (bad key, referrer not allowed, billing off). */
+window.gm_authFailure=function(){
+  var l=$('#mapLoader');
+  if(l){l.style.display='flex';l.innerHTML='⚠ Google rejected the Maps API key.<br>In Google Cloud Console check: Maps JavaScript API + Places API enabled, billing on, and this site\u2019s address allowed under the key\u2019s website restrictions.';}
+};
 setTimeout(function(){
   if(!gmapsLoaded){
     var l=$('#mapLoader');
@@ -4915,13 +4920,22 @@ function drawTeamLayer(){
   if(typeof google==='undefined'||!map)return;
   clearTeamLayer();
   if(!teamLayerOn)return;
+  /* Activity density: Google shut off HeatmapLayer (visualization library) in May 2026, so knocks and
+     teammate trail points are bucketed into ~150 m cells and drawn as soft circles — brighter = busier. */
   try{
-    if(google.maps.visualization&&google.maps.visualization.HeatmapLayer){
-      var pts=[];
-      (teamPts||[]).forEach(function(pp){pts.push(new google.maps.LatLng(pp[0],pp[1]));});
-      state.knocks.forEach(function(k){ if(k.lat!=null&&k.lng!=null)pts.push(new google.maps.LatLng(k.lat,k.lng)); });
-      if(pts.length){ heatLayer=new google.maps.visualization.HeatmapLayer({data:pts,map:map,radius:40,opacity:.55,dissipating:true}); }
-    }
+    var CELL=0.00135, cells={}, max=0;
+    var add=function(la,lo){ var key=Math.round(la/CELL)+','+Math.round(lo/CELL), c=cells[key]||(cells[key]={n:0,la:0,lo:0});
+      c.n++; c.la+=la; c.lo+=lo; if(c.n>max)max=c.n; };
+    (teamPts||[]).forEach(function(pp){ if(pp&&pp[0]!=null)add(+pp[0],+pp[1]); });
+    state.knocks.forEach(function(k){ if(k.lat!=null&&k.lng!=null)add(k.lat,k.lng); });
+    var list=Object.keys(cells).map(function(key){return cells[key];}).sort(function(a,b){return b.n-a.n;}).slice(0,600);
+    var heat=[];
+    list.forEach(function(c){
+      var t=max?c.n/max:0, col=t>.66?'#ff3b30':(t>.33?'#ff9f1c':'#ffd200');
+      heat.push(new google.maps.Circle({map:map,center:{lat:c.la/c.n,lng:c.lo/c.n},radius:70+110*Math.sqrt(t),
+        strokeWeight:0,fillColor:col,fillOpacity:.18+.32*t,clickable:false,zIndex:1}));
+    });
+    heatLayer={setMap:function(m){ heat.forEach(function(o){o.setMap(m);}); }};
   }catch(e){}
   if(!teamIW&&google.maps.InfoWindow)teamIW=new google.maps.InfoWindow();
   Object.keys(teamLocs).forEach(function(id){
@@ -7492,16 +7506,7 @@ function renderAll(){
 function renderStaleTab(name){ if(_tabStale[name]&&_tabRender[name]){ _tabStale[name]=false; try{_tabRender[name]();}catch(e){} } }
 
 /* ════════ INIT ════════ */
-function injectManifest(){
-  try{
-    var ic=document.querySelector('link[rel="apple-touch-icon"]'), href=ic?ic.href:'';
-    var m={name:'Complete Home App',short_name:'Complete Home App',start_url:'.',scope:'.',display:'standalone',orientation:'portrait',background_color:'#07111f',theme_color:'#07111f',icons:href?[{src:href,sizes:'512x512',type:'image/png',purpose:'any'}]:[]};
-    var b=new Blob([JSON.stringify(m)],{type:'application/json'});
-    var l=document.createElement('link'); l.rel='manifest'; l.href=URL.createObjectURL(b); document.head.appendChild(l);
-  }catch(e){}
-}
 function init(){
-  injectManifest();
   backupNudge();
   if(activeSession())startMileTracking();
   authInit();
@@ -7626,6 +7631,6 @@ var PLAYBOOK_B64="PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+CjxtZXRhIG
   if(document.readyState==='complete')reg();else window.addEventListener('load',reg);
 })();
 </script>
-<script async src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAkGwFOjduSEw0BIdy_XAqPe66Dal8Q0es&libraries=places,visualization,geometry&callback=gmapsInit&loading=async"></script>
+<script async src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAkGwFOjduSEw0BIdy_XAqPe66Dal8Q0es&libraries=places,geometry&callback=gmapsInit&loading=async"></script>
 </body>
 </html>
