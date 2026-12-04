@@ -1151,6 +1151,7 @@ a.btn-line{text-decoration:none}
       <button class="btn-line" style="flex:1;margin:0" onclick="permitSheet()">📇 Permits</button>
       <button class="btn-line" style="flex:1;margin:0" onclick="followSheet()">📲 Follow-ups</button>
     </div>
+    <button class="btn-line" style="margin:0 0 12px" onclick="spanishSheet()">🇲🇽 Pitch en español</button>
     <div class="tally-head">
       <div>
         <div class="th-date" id="thDate">Today</div>
@@ -1302,6 +1303,7 @@ a.btn-line{text-decoration:none}
       <div class="cb-sub" id="commSub">Per the 1099 rate card · earned on confirmed install</div>
     </div>
     <button class="btn-line" id="eodBtn" style="margin-bottom:12px">📋 End-of-day report</button>
+    <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn-line" style="flex:1;margin:0" onclick="quizSheet()">🎓 Training quizzes</button><button class="btn-line" style="flex:1;margin:0" onclick="botSquadSend()">🤖 Send to Bot Squad</button></div>
     <div class="card" id="metricsCard">
       <div class="card-h">📈 Performance Metrics <span class="ch-r" id="mRangeLbl">this week</span></div>
       <div class="m-tabs" id="mTabs">
@@ -5605,6 +5607,97 @@ function checkDueAlerts(){
 function enableAlerts(){
   if(typeof Notification==='undefined'){ toast('Alerts will show in-app while the app is open'); return; }
   try{ Notification.requestPermission().then(function(pm){ toast(pm==='granted'?'\u2713 Callback alerts on':'You\u2019ll still get in-app alerts while the app is open'); }); }catch(e){ toast('In-app alerts are on'); }
+}
+
+
+/* ════════ TRAINING QUIZZES ════════ */
+var QUIZZES={
+ door:{t:'Door craft',q:[
+  ['Daily Touch Formula from the ADT dealer prospecting deck?','30 doors → 7–10 talks → 2–3 homes → 1 sale',['10 doors → 5 talks → 1 sale','100 doors → 1 sale','50 doors → 20 talks → 5 sales']],
+  ['Weekday prime time for knocking?','5:00–8:00 PM',['9:00–11:00 AM','12:00–2:00 PM','8:00–10:00 PM']],
+  ['Taggart porch formula, in order?','Intro → What → Why → Pullback → Transition',['Why → What → Price → Close','Intro → Price → Close','Features → Price → Transition']],
+  ['First-30-second filter: how many disengaged nos before you leave?','Three',['One','Five','Never leave']],
+  ['Best life events that drive security interest?','New home, nearby crime, new baby, divorce, travel',['Tax season only','Birthdays','Car purchases']],
+  ['Redfin settings for new-homeowner leads?','Sold homes, last 7 days, houses only',['For sale, any type','Sold in the last year','Rentals']],
+  ['Preseason door mix in the Golden Door plan?','80% new / 20% takeover',['100% takeover','50/50','20% new / 80% takeover']],
+  ['Foothill / canyon homes vs flatland blocks?','Run the Fire book and the Money book on separate days',['Use the same fire pitch everywhere','Scare every block about wildfire','Skip foothill homes']]]},
+ obj:{t:'Objections & closing',q:[
+  ['The 5 steps to overcome an objection?','Agree, Isolate & confirm, Restate, Remove, Provide the solution',['Argue, Discount, Close','Ignore, Repeat, Leave','Price drop, Gift, Close']],
+  ['The "Remove" line?','"If this wasn’t a challenge, is there any other reason that would keep you from protecting your home?"',['"This price ends today."','"Everyone else signed."','"You’ll regret it."']],
+  ['What is a trial close?','A closed yes/no question after each point, like "Can you see how this helps your family?"',['Asking for the signature first','A discount offer','Leaving a card']],
+  ['Rookie mouth-move ART + ? stands for?','Acknowledge, Reflect, Transition with a question',['Argue, Rebut, Talk','Ask, Repeat, Tell','Agree, Retreat, Thank']],
+  ['A renter with no authority to sign is a…','Condition — bounce politely',['Smoke screen — push harder','True objection — feel-felt-found','Referral']],
+  ['"I need to think about it" — best next move?','Ask which part: the monthly, the install window or the gear',['Leave immediately','Lower the price','Say the offer expires tonight']],
+  ['Can you call an ADT system "free" if it is on a 24-month agreement?','No — never sell "free" when it is financed or contracted',['Yes, always','Yes if equipment is $0 today','Only on weekends']]]},
+ net:{t:'Networking & referrals',q:[
+  ['Good network partners for a security dealer?','Realtors, insurance agents, locksmiths, home inspectors',['Other alarm dealers','Only family','Competitor reps']],
+  ['Networking first-call script is about…','100% them — offer to send them referrals',['Your commission','ADT features','Price']],
+  ['Voicemail to a new partner should be…','Vague and short; the goal is a callback',['A full pitch','Pricing details','Silent hang-up']],
+  ['In the 118-in-6 week, about how much of the book was referred?','Roughly half (55–60 accounts)',['Under 5%','All of it','None']],
+  ['When should you ask for referrals?','Right after the yes, before you leave — and stay in the grid',['Never','Only after 90 days','Only by mail']]]},
+ comp:{t:'Offers & compliance',q:[
+  ['ADT agreement length for Complete Home Today?','24-month monitoring agreement',['12 months','36 months','60 months']],
+  ['ADT right to cancel?','3 business days',['24 hours','30 days','None']],
+  ['Frontier 1 Gig $49.99 requires…','AutoPay AND the $15 Verizon Mobile + Home discount',['Nothing','A 2-year contract','Paper billing']],
+  ['EarthLink fee you must always disclose?','$79.95 processing & handling',['$5 paper bill','$200 deposit','None']],
+  ['Texting customers is allowed…','Only with consent, 8 AM–9 PM, and "Reply STOP" in every message',['Any time to any number','Only after midnight','To purchased lists']],
+  ['Fios TV in California?','Not available — never offer it',['Available everywhere','Only in Hemet','Only with 7 Gig']]]}
+};
+function quizSheet(){
+  var best=state.quizBest||{};
+  openSheet('<div class="sheet-title">🎓 Training quizzes</div><div class="sheet-desc">Built from the ADT dealer training decks, the Golden Door field manual and current carrier sheets. Best scores are saved on this phone.</div>'+
+    Object.keys(QUIZZES).map(function(k){var z=QUIZZES[k];return '<button class="btn-line" data-qz="'+k+'" style="margin-bottom:8px">'+esc(z.t)+' · '+z.q.length+' questions'+(best[k]!=null?' · best '+best[k]+'/'+z.q.length:'')+'</button>';}).join('')+
+    '<button class="btn-line" style="margin-top:4px" onclick="closeSheet()">Close</button>');
+  $$('[data-qz]',sheetEl).forEach(function(b){b.onclick=function(){quizRun(b.dataset.qz,0,0);};});
+}
+function quizRun(key,i,score){
+  var z=QUIZZES[key];
+  if(i>=z.q.length){var best=state.quizBest||{};best[key]=Math.max(best[key]||0,score);state.quizBest=best;persist();
+    openSheet('<div class="sheet-title">🎓 '+esc(z.t)+'</div><div class="tally-total"><div class="tt-num">'+score+'/'+z.q.length+'</div><div class="tt-lbl">'+(score===z.q.length?'Perfect — pass it off out loud next':'Run it again tomorrow morning')+'</div></div><button class="btn" id="qzAgain">Try again</button><button class="btn-line" style="margin-top:8px" onclick="quizSheet()">All quizzes</button>');
+    $('#qzAgain').onclick=function(){quizRun(key,0,0);};return;}
+  var q=z.q[i],opts=[q[1]].concat(q[2]).sort(function(){return Math.random()-.5;});
+  openSheet('<div class="sheet-title">'+esc(z.t)+' · '+(i+1)+'/'+z.q.length+'</div><div class="sheet-desc" style="font-size:16px">'+esc(q[0])+'</div>'+
+    opts.map(function(o,j){return '<button class="btn-line qz-o" data-j="'+j+'" style="margin-bottom:8px;text-align:left">'+esc(o)+'</button>';}).join('')+'<div id="qzFb"></div>');
+  $$('.qz-o',sheetEl).forEach(function(b){b.onclick=function(){var ok=opts[+b.dataset.j]===q[1];$$('.qz-o',sheetEl).forEach(function(x){x.disabled=true;if(opts[+x.dataset.j]===q[1])x.style.borderColor='#00C853';});if(!ok)b.style.borderColor='#ff5252';
+    $('#qzFb').innerHTML='<div class="help-note">'+(ok?'✓ Right':'✗ Answer: '+esc(q[1]))+'</div><button class="btn" id="qzNext">Next</button>';$('#qzNext').onclick=function(){quizRun(key,i+1,score+(ok?1:0));};};});
+}
+
+/* ════════ SPANISH PITCH MODE ════════ */
+var PITCH_ES=[
+ ['Apertura / Opener','Disculpe la molestia, voy a ser rápido. ¿Conoce a [vecino] de la esquina? Acabamos de ayudarles. Soy [nombre] con Complete Home Today, distribuidor autorizado en el área. ¿Usted es el dueño de la casa?','Sorry to bother you, I’ll be quick. Do you know [neighbor] on the corner? We just helped them. I’m [name] with Complete Home Today, an authorized dealer in the area. Are you the homeowner?'],
+ ['Internet de fibra (Frontier)','Estamos conectando fibra óptica en esta calle. La misma velocidad para subir y bajar, datos ilimitados y precio garantizado por escrito. ¿Cuánto paga ahora por su internet?','We’re connecting fiber on this street. Same upload and download speed, unlimited data and a price lock in writing. What are you paying for internet now?'],
+ ['Verizon + hogar','Si tiene Verizon en su celular, puede bajar $15 al mes en su internet con el descuento Mobile + Home. ¿Cuántas líneas tiene en casa?','If you have Verizon on your phone, you can take $15 a month off your internet with the Mobile + Home discount. How many lines are in the house?'],
+ ['Seguridad ADT','Trabajamos con muchas familias de esta calle. Cámaras, cerraduras y timbre con video, todo en una app y con monitoreo las 24 horas. Es un acuerdo de monitoreo de 24 meses, sujeto a aprobación de crédito. ¿Por cuál puerta entra normalmente?','We work with a lot of families on this street. Cameras, locks and a video doorbell, all in one app with 24/7 monitoring. It’s a 24-month monitoring agreement, subject to credit approval. Which door do you usually come in?'],
+ ['“No me interesa”','Lo entiendo, tocan puertas todo el día. Esto es diferente: diez segundos en la tableta y si no es para usted, me voy.','I understand, people knock all day. This is different: ten seconds on the tablet, and if it’s not for you, I’m gone.'],
+ ['“Ya tengo servicio”','¡Qué bien! ¿Cuánto tiempo lleva con ellos? ¿Está contento con el precio y la velocidad? Muchos vecinos cambiaron por el precio garantizado.','Great! How long have you had them? Happy with the price and speed? A lot of neighbors switched for the price lock.'],
+ ['“Es muy caro”','Le entiendo. Si el dinero no fuera el problema, ¿le gustaría tenerlo? Veamos el número exacto al mes y lo comparamos con lo que paga hoy.','I understand. If money weren’t the issue, would you want it? Let’s look at the exact monthly number and compare it to what you pay today.'],
+ ['“Lo tengo que hablar con mi esposo/a”','Claro, deben verlo los dos. ¿A qué hora llega, o le hacemos una videollamada ahorita? Así no tiene que explicarlo usted.','Of course, you should both see it. What time do they get home, or can we FaceTime them now? That way you don’t have to explain it.'],
+ ['Cierre / Close','Tenemos instalación disponible esta semana. ¿Qué día le queda mejor, entre semana o el sábado?','We have install openings this week. Which day works better, a weekday or Saturday?'],
+ ['Referidos','La mayoría de mis clientes vienen de vecinos. ¿A quién en esta calle le debería tocar después?','Most of my customers come from neighbors. Who on this street should I knock next?']
+];
+function spanishSheet(showEn){
+  openSheet('<div class="sheet-title">🇲🇽 Pitch en español</div><div class="sheet-desc">Habla despacio y con confianza. Precios: usa siempre la hoja vigente. <button class="chip" id="esTog">'+(showEn?'Ocultar inglés':'Ver inglés')+'</button></div>'+
+    PITCH_ES.map(function(x){return '<div class="card"><div class="card-h">'+esc(x[0])+'</div><div style="font-size:16px;line-height:1.45">'+esc(x[1])+'</div>'+(showEn?'<div class="help-note" style="margin-top:6px">'+esc(x[2])+'</div>':'')+'</div>';}).join('')+
+    '<button class="btn-line" onclick="closeSheet()">Cerrar</button>');
+  $('#esTog').onclick=function(){spanishSheet(!showEn);};
+}
+
+/* ════════ BOT SQUAD HANDOFF ════════ */
+var BOT_SQUAD_URL='https://claude.ai/artifact/YSKjAiQf9LNqkLTyr1Lusw';
+function botSquadSend(){
+  var ks=myKnocks(),sw=startOfWeek(),wk=ks.filter(function(k){return k.ts>=sw;});
+  var doors=wk.filter(function(k){return k.disp!=='new'&&k.disp!=='customer';}).length,contacts=wk.filter(function(k){return CONTACT.indexOf(k.disp)>-1;}).length,appts=wk.filter(function(k){return k.disp==='appt';}).length;
+  var sold=wk.filter(function(k){return k.disp==='sold';}),comm=sold.reduce(function(a,k){return a+(k.commission||0);},0);
+  var prod={},src={};sold.forEach(function(k){(k.products||[]).forEach(function(n){var f=/adt/i.test(n)?'ADT':/earthlink/i.test(n)?'EarthLink':/frontier/i.test(n)?'Frontier':/verizon|wireless|line/i.test(n)?'Verizon':'Other';prod[f]=(prod[f]||0)+1;});var s=k.source||'untagged';src[s]=(src[s]||0)+1;});
+  var canc=ks.filter(function(k){return k.disp==='sold'&&k.stage==='cancelled'&&(k.updatedTs||0)>=sw;}).length;
+  var rec=(state.recruits||[]),recA=rec.filter(function(r){return (r.ts||0)>=sw;}).length,recS=rec.filter(function(r){return r.stage==='started'||r.stage==='firstsale';}).length;
+  var obj=Object.keys(prod).map(function(k){return k+' '+prod[k];}).join(', ')||'none',so=Object.keys(src).map(function(k){return k+' '+src[k];}).join(', ')||'none';
+  var txt='HANDOFF #27 KPI Analyst: Review my last 7 days from the Complete Home App and tell me the one input to fix first.\n'+
+    '- Doors '+doors+' · contacts '+contacts+' · appointments '+appts+' · sales '+sold.length+' · commission booked '+money(comm)+'\n'+
+    '- Contact rate '+(doors?Math.round(contacts/doors*100):0)+'% · close rate per door '+(doors?Math.round(sold.length/doors*1000)/10:0)+'%\n'+
+    '- Sales by product: '+obj+'\n- Sales by lead source: '+so+'\n- Cancellations this week: '+canc+'\n- Recruiting: '+recA+' new applicants this week, '+recS+' started total\n(No customer names or contact info included.)';
+  try{navigator.clipboard.writeText(txt);toast('Numbers copied — paste into the Bot Squad');}catch(e){}
+  openSheet('<div class="sheet-title">🤖 Send to Bot Squad</div><div class="sheet-desc">Your week is copied (numbers only, no customer info). Open the Bot Squad, pick the KPI Analyst and paste.</div><textarea readonly style="width:100%;min-height:190px">'+esc(txt)+'</textarea><a class="btn" href="'+BOT_SQUAD_URL+'" target="_blank" rel="noopener noreferrer" style="display:block;text-align:center;margin-top:8px">Open Bot Squad</a><button class="btn-line" style="margin-top:8px" onclick="closeSheet()">Close</button>');
 }
 
 /* ════════ BOOTH / EVENT MODE ════════ */
