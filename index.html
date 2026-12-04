@@ -1039,71 +1039,10 @@ a.btn-line{text-decoration:none}
 </head>
 <body>
 <style>
-#krLock{position:fixed;inset:0;z-index:2147483000;background:#07111f;display:flex;align-items:center;justify-content:center;color:#e8f1fb;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:16px}
-#krLock .lk{width:min(320px,100%);text-align:center}
-#krLock input{width:100%;box-sizing:border-box;font-size:26px;letter-spacing:10px;text-align:center;padding:12px;border-radius:12px;border:1px solid #2a3d55;background:#0d1b2e;color:#fff;margin:16px 0 10px}
-#krLock button{width:100%;padding:13px;border-radius:12px;border:0;background:#00AEEF;color:#fff;font-weight:800;font-size:16px}
-#krLock .lk-msg{min-height:18px;font-size:13px;color:#ff8a8a;margin-top:10px}
 </style>
 <script>
-/* ════════ APP LOCK — PIN gate (PBKDF2-SHA256, 150k rounds), auto-lock when idle or backgrounded ════════ */
-(function(){
-  var LK='kr_lock_v1', ov=null, last=Date.now(), hiddenAt=0;
-  function cfg(){try{return JSON.parse(localStorage.getItem(LK)||'null');}catch(e){return null;}}
-  function save(c){try{localStorage.setItem(LK,JSON.stringify(c));}catch(e){}}
-  function hex(b){return Array.prototype.map.call(new Uint8Array(b),function(x){return ('0'+x.toString(16)).slice(-2);}).join('');}
-  function unhex(h){var a=new Uint8Array(h.length/2);for(var i=0;i<a.length;i++)a[i]=parseInt(h.substr(i*2,2),16);return a;}
-  function derive(pin,salt){
-    if(!(window.crypto&&crypto.subtle))return Promise.reject('nocrypto');
-    return crypto.subtle.importKey('raw',new TextEncoder().encode(String(pin)),'PBKDF2',false,['deriveBits'])
-      .then(function(k){return crypto.subtle.deriveBits({name:'PBKDF2',salt:unhex(salt),iterations:150000,hash:'SHA-256'},k,256);}).then(hex);
-  }
-  function verify(pin){var c=cfg(); if(!c)return Promise.resolve(true); return derive(pin,c.salt).then(function(h){return h===c.hash;});}
-  function hide(){ if(ov){ov.parentNode&&ov.parentNode.removeChild(ov);ov=null;} KL.locked=false; last=Date.now(); }
-  function show(){
-    if(ov||!cfg())return; KL.locked=true;
-    ov=document.createElement('div'); ov.id='krLock'; ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true');
-    ov.innerHTML='<div class="lk"><div style="font-size:42px">🔒</div><div style="font-size:19px;font-weight:800;margin-top:6px">Complete Home App</div>'+
-      '<div style="font-size:13px;opacity:.75;margin-top:4px">Enter your PIN to unlock</div>'+
-      '<input id="krLockPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off" aria-label="PIN">'+
-      '<button id="krLockGo">Unlock</button><div class="lk-msg" id="krLockMsg"></div>'+
-      '<a href="#" id="krLockForgot" style="display:inline-block;margin-top:16px;font-size:12px;color:#7fb8e6">Forgot PIN?</a></div>';
-    (document.body||document.documentElement).appendChild(ov);
-    var inp=ov.querySelector('#krLockPin'), msg=ov.querySelector('#krLockMsg');
-    function go(){
-      var c=cfg(); if(!c){hide();return;}
-      var wait=(c.until||0)-Date.now(); if(wait>0){msg.textContent='Too many tries — wait '+Math.ceil(wait/1000)+'s';return;}
-      verify(inp.value||'').then(function(ok){
-        var c2=cfg()||c;
-        if(ok){c2.fails=0;c2.until=0;save(c2);hide();return;}
-        c2.fails=(c2.fails||0)+1;
-        if(c2.fails>=5)c2.until=Date.now()+Math.min(900000,30000*Math.pow(2,c2.fails-5));
-        save(c2); inp.value='';
-        msg.textContent='Wrong PIN'+(c2.fails>=5?' — locked for '+Math.round((c2.until-Date.now())/1000)+'s':' ('+(5-c2.fails)+' tries before a timeout)');
-      }).catch(function(){msg.textContent='This browser cannot check the PIN (needs https)';});
-    }
-    ov.querySelector('#krLockGo').onclick=go;
-    inp.onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();go();}};
-    ov.querySelector('#krLockForgot').onclick=function(e){e.preventDefault();
-      if(confirm('Reset the PIN? To protect customer info this ERASES everything saved on this phone. Leads synced to the team cloud come back after you sign in again. Continue?')){
-        try{Object.keys(localStorage).forEach(function(k){if(/^(knockradar|kr_|cht_)/.test(k))localStorage.removeItem(k);});}catch(err){}
-        try{sessionStorage.clear();}catch(err){}
-        location.reload();
-      }};
-    setTimeout(function(){try{inp.focus();}catch(e){}},60);
-  }
-  function bump(){last=Date.now();}
-  var KL=window.KRLock={cfg:cfg,verify:verify,locked:false,lock:show,
-    set:function(pin,mins){var sb=new Uint8Array(16);crypto.getRandomValues(sb);var salt=hex(sb);
-      return derive(pin,salt).then(function(h){save({salt:salt,hash:h,mins:mins||5,fails:0,until:0});bump();});},
-    clear:function(){try{localStorage.removeItem(LK);}catch(e){}},
-    setMins:function(m){var c=cfg();if(c){c.mins=m;save(c);}}};
-  if(cfg())show();
-  ['pointerdown','keydown','touchstart'].forEach(function(ev){document.addEventListener(ev,bump,{passive:true,capture:true});});
-  document.addEventListener('visibilitychange',function(){var c=cfg(); if(!c)return;
-    if(document.hidden)hiddenAt=Date.now(); else if(hiddenAt&&Date.now()-hiddenAt>=(c.mins||5)*60000)show();});
-  setInterval(function(){var c=cfg(); if(c&&!ov&&Date.now()-last>=(c.mins||5)*60000)show();},15000);
-})();
+/* The app PIN was removed: clear any PIN saved on this phone by older versions. */
+try{localStorage.removeItem('kr_lock_v1');}catch(e){}
 </script>
 
 <div class="appbar">
@@ -7515,11 +7454,10 @@ function generateHiringDoc(info){
 }
 
 
-/* ════════ SECURITY CHECK + APP LOCK SETTINGS ════════ */
+/* ════════ SECURITY CHECK ════════ */
 function securityCheckHTML(){
   var ok='<span style="color:#00C853;font-weight:800">✓</span> ', bad='<span style="color:#ff6b6b;font-weight:800">✕</span> ', warn='<span style="color:#FFD700;font-weight:800">!</span> ';
-  var L=[], lk=window.KRLock&&KRLock.cfg();
-  L.push(lk?ok+'App lock is on (auto-locks after '+lk.mins+' min)':bad+'App lock is off — set a PIN below so a lost phone does not expose customers');
+  var L=[];
   L.push(authed()?ok+'Signed in as '+esc((authUser()||{}).email||'rep'):warn+'Not signed in — team sync needs a rep login once the database is locked');
   var db=window._dbOpen;
   L.push(db===true?warn+'Team database runs in open auto-sync mode (no login, by choice). Leads can no longer be bulk-deleted, but anyone with this page link could read them — keep the link inside the team.'
@@ -7536,26 +7474,6 @@ function probeDbOpen(cb){
     .then(function(r){ if(!r.ok){window._dbOpen=false;return null;} return r.json(); })
     .then(function(a){ if(a!==null&&a!==undefined)window._dbOpen=Array.isArray(a)&&a.length>0; })
     .catch(function(){}).then(function(){cb&&cb();});
-}
-function pinSheet(mode){
-  var needOld=(mode==='change'||mode==='off');
-  openSheet('<div class="sheet-title">📱 '+(mode==='off'?'Turn off app lock':mode==='change'?'Change PIN':'Set an app PIN')+'</div>'+
-    '<div class="sheet-desc">'+(mode==='off'?'Enter your current PIN.':'4–8 digits. You will need it every time the app has been idle or in the background.')+'</div>'+
-    (needOld?'<div class="field"><label>Current PIN</label><input id="pinOld" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></div>':'')+
-    (mode!=='off'?'<div class="field"><label>New PIN</label><input id="pinNew" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></div>'+
-      '<div class="field"><label>Confirm PIN</label><input id="pinNew2" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></div>':'')+
-    '<div class="sheet-row"><button class="btn-line" onclick="closeSheet()">Cancel</button><button class="btn" id="pinSave">'+(mode==='off'?'Turn off':'Save PIN')+'</button></div>');
-  $('#pinSave').onclick=function(){
-    var oldV=needOld?(($('#pinOld')||{}).value||''):'', n1=(($('#pinNew')||{}).value||''), n2=(($('#pinNew2')||{}).value||'');
-    if(mode!=='off'){ if(!/^\d{4,8}$/.test(n1)){toast('PIN must be 4–8 digits');return;} if(n1!==n2){toast('PINs do not match');return;} }
-    var chk=needOld?KRLock.verify(oldV):Promise.resolve(true);
-    chk.then(function(ok){
-      if(!ok){toast('Current PIN is wrong');return;}
-      if(mode==='off'){KRLock.clear();closeSheet();toast('App lock turned off');return;}
-      var mins=(KRLock.cfg()||{}).mins||5;
-      return KRLock.set(n1,mins).then(function(){closeSheet();toast('🔒 App lock on — auto-locks after '+mins+' min');});
-    }).catch(function(){toast('⚠ This browser cannot set a PIN (needs https)');});
-  };
 }
 function settingsSheet(){
   var _local={}; state.reps.forEach(function(r){_local[r.id]=1;});
@@ -7598,12 +7516,6 @@ function settingsSheet(){
       : '<div class="help-note" style="margin:2px 0 8px">Sign in so your work syncs under your name and locked lead sharing works across the team.</div><button class="btn" id="authIn" style="margin-bottom:16px">🔐 Sign in / create account</button>')+
     '<div class="section-lbl" style="margin-top:2px">🛡 Security check</div>'+
     '<div id="secCheck" class="help-note" style="margin:2px 0 14px;line-height:1.7">'+securityCheckHTML()+'</div>'+
-    '<div class="section-lbl" style="margin-top:2px">📱 App lock</div>'+
-    ((window.KRLock&&KRLock.cfg())
-      ? '<label class="toggle-row"><span>Auto-lock after</span><select id="lockMins" style="background:transparent;color:inherit;border:1px solid var(--border2);border-radius:8px;padding:4px 6px">'+
-          [1,5,15,30].map(function(m){return '<option value="'+m+'"'+(KRLock.cfg().mins===m?' selected':'')+'>'+m+' min</option>';}).join('')+'</select></label>'+
-        '<div class="sheet-row" style="margin:8px 0 16px"><button class="btn-line" id="lockNow">🔒 Lock now</button><button class="btn-line" id="pinChange">Change PIN</button><button class="btn-line" id="pinOff">Turn off</button></div>'
-      : '<div class="help-note" style="margin:2px 0 8px">Off — anyone holding this phone can open your customer list. A PIN locks the app whenever it has been idle or in the background.</div><button class="btn" id="pinSet" style="margin-bottom:16px">🔒 Set app PIN</button>')+
     '<div class="section-lbl" style="margin-top:2px">🔒 Customer data &amp; privacy</div>'+
     '<label class="toggle-row"><span>Share customer leads to the cloud</span>'+
       '<input type="checkbox" id="cloudShareLeads"'+(c.shareLeads?' checked':'')+'></label>'+
@@ -7624,7 +7536,6 @@ function settingsSheet(){
     '<div class="section-lbl" style="margin-top:16px">🔏 Privacy &amp; this device</div>'+
     '<div class="help-note" style="margin:-2px 0 10px">'+privacyStatusText()+'</div>'+
     '<button class="btn-line" id="privInfoBtn" style="margin-bottom:8px">ℹ️ Where your data goes</button>'+
-    (window.KRLock&&!KRLock.cfg()?'<button class="btn-line" id="privPinBtn" style="margin-bottom:8px">🔒 Set an app PIN (recommended)</button>':'')+
     '<button class="btn-line btn-danger" id="eraseDevBtn">🧹 Sign out &amp; erase this device</button>'+
     '<div style="font-size:11.5px;color:var(--faint);margin-top:14px;text-align:center">'+
       'Complete Home Field System · saved on this device'+(storageOK?'':' · ⚠ storage unavailable')+'</div>'+
@@ -7654,11 +7565,6 @@ function settingsSheet(){
   var _csl=$('#cloudShareLeads'); if(_csl)_csl.onchange=function(){ state.cloud.shareLeads=_csl.checked; persist(); toast(_csl.checked?'\u26a0 Leads will now sync \u2014 lock your database with the SQL button':'\u2713 Customer info stays on this device'); };
   var _rls=$('#copyRls'); if(_rls)_rls.onclick=function(){ var sql=RLS_SQL; var show=function(){openSheet('<div class="sheet-title">\ud83d\udd12 Lock-down SQL</div><div class="sheet-desc">Paste in Supabase \u203a SQL editor \u203a Run.</div><pre class="q-sql">'+esc(sql)+'</pre><button class="btn-line" style="margin-top:10px" onclick="closeSheet()">Close</button>');}; if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(sql).then(function(){toast('\u2713 Security SQL copied \u2014 paste in Supabase');},show);}else{show();} };
   var _scp=$('#copyScope'); if(_scp)_scp.onclick=function(){ var sql=SCOPE_SQL; var show=function(){openSheet('<div class="sheet-title">\ud83d\udc65 Per-rep scoping SQL</div><div class="sheet-desc">Run after the lock-down SQL. Set yourself as manager in step 5, then add each rep in step 7.</div><pre class="q-sql">'+esc(sql)+'</pre><button class="btn-line" style="margin-top:10px" onclick="closeSheet()">Close</button>');}; if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(sql).then(function(){toast('\u2713 Scoping SQL copied \u2014 paste in Supabase');},show);}else{show();} };
-  var _ps=$('#pinSet'); if(_ps)_ps.onclick=function(){pinSheet('set');};
-  var _pc=$('#pinChange'); if(_pc)_pc.onclick=function(){pinSheet('change');};
-  var _po=$('#pinOff'); if(_po)_po.onclick=function(){pinSheet('off');};
-  var _ln=$('#lockNow'); if(_ln)_ln.onclick=function(){closeSheet();KRLock.lock();};
-  var _lm=$('#lockMins'); if(_lm)_lm.onchange=function(){KRLock.setMins(+_lm.value);toast('Auto-lock after '+_lm.value+' min');};
   probeDbOpen(function(){var el=$('#secCheck'); if(el)el.innerHTML=securityCheckHTML();});
   $('#expJson').onclick=function(){download('complete-home-app-backup-'+todayKey()+'.json',JSON.stringify(backupSafeState(),null,2),'application/json');state.lastBackupTs=Date.now();persist();var bs=$('#bkStatus');if(bs)bs.innerHTML=backupStatusText();toast('✓ Backup downloaded — keep it somewhere safe');};
   $('#expCsv').onclick=function(){
@@ -7703,7 +7609,6 @@ function settingsSheet(){
   $('#leadBtn').onclick=function(){$('#leadFile').click();};
   $('#leadFile').onchange=function(e){importLeads(e.target.files[0]);e.target.value='';};
   var _pi=$('#privInfoBtn'); if(_pi)_pi.onclick=privacyInfoSheet;
-  var _pp=$('#privPinBtn'); if(_pp)_pp.onclick=function(){ pinSheet('set'); };
   var _ed=$('#eraseDevBtn'); if(_ed)_ed.onclick=eraseThisDevice;
   $('#clrBtn').onclick=function(){
     requireAdmin(function(){
@@ -7718,22 +7623,21 @@ function settingsSheet(){
 /* ════════ PRIVACY ════════ */
 function privacyStatusText(){
   var bits=[];
-  bits.push(window.KRLock&&KRLock.cfg()?'🔒 App PIN is on (auto-locks after '+((KRLock.cfg().mins)||5)+' min idle)':'⚠️ No app PIN \u2014 anyone holding this phone can open customer info');
   bits.push(authed()?'Signed in as '+esc((authUser()&&authUser().email)||'your account'):'Not signed in');
   return bits.join(' \u00b7 ');
 }
 function privacyInfoSheet(){
   openSheet('<div class="sheet-title">ℹ️ Where your data goes</div>'+
     '<div class="sheet-desc" style="line-height:1.55">'+
-    '<b>On this phone:</b> leads, notes, sales and settings are saved in this browser. The app PIN keeps others from opening them; use <b>Sign out &amp; erase</b> before handing the phone to anyone.<br><br>'+
+    '<b>On this phone:</b> leads, notes, sales and settings are saved in this browser, so keep the phone locked with its own screen lock and use <b>Sign out &amp; erase</b> before handing the phone to anyone.<br><br>'+
     '<b>Team cloud (Supabase):</b> when you\u2019re signed in with lead sharing on, leads and stats sync to your team\u2019s database over an encrypted connection.<br><br>'+
     '<b>Google Maps:</b> addresses are sent to Google to place them on the map and for directions.<br><br>'+
     '<b>Weather and map areas:</b> only map coordinates go to Open-Meteo, wttr.in and OpenStreetMap (Overpass) \u2014 never names or phone numbers.<br><br>'+
-    '<b>Never sent anywhere by the app:</b> your PIN (only a salted hash stays on the phone) and the admin password (only a hash).'+
+    '<b>Never sent anywhere by the app:</b> the admin password (only a hash).'+
     '</div><button class="btn-line" onclick="closeSheet()">Close</button>');
 }
 function eraseThisDevice(){
-  if(!confirm('Sign out and ERASE everything this app saved on this phone (leads, notes, sales, settings, PIN)?\n\nLeads already synced to the team cloud come back when you sign in again. Anything not synced is lost.'))return;
+  if(!confirm('Sign out and ERASE everything this app saved on this phone (leads, notes, sales, settings)?\n\nLeads already synced to the team cloud come back when you sign in again. Anything not synced is lost.'))return;
   if(!confirm('Last check: erase this device now?'))return;
   try{ if(typeof authSignOut==='function')authSignOut(); }catch(e){}
   try{ if(typeof _persistTimer!=='undefined'){ clearTimeout(_persistTimer); _persistTimer=null; } }catch(e){}
