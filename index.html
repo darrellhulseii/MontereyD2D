@@ -1145,6 +1145,12 @@ a.btn-line{text-decoration:none}
   <section class="screen" id="screen-tally">
     <div class="day-bar" id="dayBar"></div>
     <button class="btn orange" style="margin:0 0 12px" onclick="quoteSheet()">💰 Build a quote — price compare</button>
+    <div id="boothBar"></div>
+    <div style="display:flex;gap:8px;margin:0 0 12px">
+      <button class="btn-line" style="flex:1;margin:0" onclick="boothSheet()">🎪 Booth / event mode</button>
+      <button class="btn-line" style="flex:1;margin:0" onclick="permitSheet()">📇 Permits</button>
+      <button class="btn-line" style="flex:1;margin:0" onclick="followSheet()">📲 Follow-ups</button>
+    </div>
     <div class="tally-head">
       <div>
         <div class="th-date" id="thDate">Today</div>
@@ -2953,6 +2959,7 @@ function addKnock(obj){
     source:obj.source||'',gift365:!!obj.gift365,
     lat:obj.lat!=null?obj.lat:(curPos?curPos.lat:null),
     lng:obj.lng!=null?obj.lng:(curPos?curPos.lng:null)};
+  ['consent','consentTs','chuzoEntered','soldDate','soldPrice','referrals','objections','event'].forEach(function(f){ if(obj[f]!=null)k[f]=obj[f]; });
   state.knocks.push(k);
   persist();renderAll();refreshMarkers();
   leadsPushOne(k);
@@ -5599,7 +5606,90 @@ function enableAlerts(){
   if(typeof Notification==='undefined'){ toast('Alerts will show in-app while the app is open'); return; }
   try{ Notification.requestPermission().then(function(pm){ toast(pm==='granted'?'\u2713 Callback alerts on':'You\u2019ll still get in-app alerts while the app is open'); }); }catch(e){ toast('In-app alerts are on'); }
 }
-function startAlerts(){ checkDueAlerts(); if(alertTimer)clearInterval(alertTimer); alertTimer=setInterval(checkDueAlerts,60000); }
+
+/* ════════ BOOTH / EVENT MODE ════════ */
+var LEAD_FORM_URL='https://form.jotform.com/262669361798072';
+var LEAD_QR_SVG='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 37 37" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="M4 4h1v1h-1zM5 4h1v1h-1zM6 4h1v1h-1zM7 4h1v1h-1zM8 4h1v1h-1zM9 4h1v1h-1zM10 4h1v1h-1zM12 4h1v1h-1zM13 4h1v1h-1zM16 4h1v1h-1zM19 4h1v1h-1zM21 4h1v1h-1zM22 4h1v1h-1zM26 4h1v1h-1zM27 4h1v1h-1zM28 4h1v1h-1zM29 4h1v1h-1zM30 4h1v1h-1zM31 4h1v1h-1zM32 4h1v1h-1zM4 5h1v1h-1zM10 5h1v1h-1zM13 5h1v1h-1zM14 5h1v1h-1zM15 5h1v1h-1zM16 5h1v1h-1zM17 5h1v1h-1zM18 5h1v1h-1zM20 5h1v1h-1zM21 5h1v1h-1zM23 5h1v1h-1zM26 5h1v1h-1zM32 5h1v1h-1zM4 6h1v1h-1zM6 6h1v1h-1zM7 6h1v1h-1zM8 6h1v1h-1zM10 6h1v1h-1zM13 6h1v1h-1zM16 6h1v1h-1zM19 6h1v1h-1zM20 6h1v1h-1zM21 6h1v1h-1zM22 6h1v1h-1zM23 6h1v1h-1zM26 6h1v1h-1zM28 6h1v1h-1zM29 6h1v1h-1zM30 6h1v1h-1zM32 6h1v1h-1zM4 7h1v1h-1zM6 7h1v1h-1zM7 7h1v1h-1zM8 7h1v1h-1zM10 7h1v1h-1zM12 7h1v1h-1zM14 7h1v1h-1zM15 7h1v1h-1zM16 7h1v1h-1zM17 7h1v1h-1zM22 7h1v1h-1zM26 7h1v1h-1zM28 7h1v1h-1zM29 7h1v1h-1zM30 7h1v1h-1zM32 7h1v1h-1zM4 8h1v1h-1zM6 8h1v1h-1zM7 8h1v1h-1zM8 8h1v1h-1zM10 8h1v1h-1zM12 8h1v1h-1zM16 8h1v1h-1zM17 8h1v1h-1zM19 8h1v1h-1zM21 8h1v1h-1zM22 8h1v1h-1zM26 8h1v1h-1zM28 8h1v1h-1zM29 8h1v1h-1zM30 8h1v1h-1zM32 8h1v1h-1zM4 9h1v1h-1zM10 9h1v1h-1zM12 9h1v1h-1zM17 9h1v1h-1zM18 9h1v1h-1zM20 9h1v1h-1zM23 9h1v1h-1zM24 9h1v1h-1zM26 9h1v1h-1zM32 9h1v1h-1zM4 10h1v1h-1zM5 10h1v1h-1zM6 10h1v1h-1zM7 10h1v1h-1zM8 10h1v1h-1zM9 10h1v1h-1zM10 10h1v1h-1zM12 10h1v1h-1zM14 10h1v1h-1zM16 10h1v1h-1zM18 10h1v1h-1zM20 10h1v1h-1zM22 10h1v1h-1zM24 10h1v1h-1zM26 10h1v1h-1zM27 10h1v1h-1zM28 10h1v1h-1zM29 10h1v1h-1zM30 10h1v1h-1zM31 10h1v1h-1zM32 10h1v1h-1zM12 11h1v1h-1zM13 11h1v1h-1zM16 11h1v1h-1zM21 11h1v1h-1zM22 11h1v1h-1zM23 11h1v1h-1zM24 11h1v1h-1zM4 12h1v1h-1zM8 12h1v1h-1zM10 12h1v1h-1zM11 12h1v1h-1zM12 12h1v1h-1zM14 12h1v1h-1zM15 12h1v1h-1zM18 12h1v1h-1zM20 12h1v1h-1zM21 12h1v1h-1zM22 12h1v1h-1zM24 12h1v1h-1zM25 12h1v1h-1zM26 12h1v1h-1zM27 12h1v1h-1zM28 12h1v1h-1zM29 12h1v1h-1zM32 12h1v1h-1zM4 13h1v1h-1zM5 13h1v1h-1zM6 13h1v1h-1zM9 13h1v1h-1zM11 13h1v1h-1zM14 13h1v1h-1zM16 13h1v1h-1zM17 13h1v1h-1zM19 13h1v1h-1zM21 13h1v1h-1zM22 13h1v1h-1zM24 13h1v1h-1zM26 13h1v1h-1zM28 13h1v1h-1zM29 13h1v1h-1zM30 13h1v1h-1zM31 13h1v1h-1zM32 13h1v1h-1zM7 14h1v1h-1zM8 14h1v1h-1zM10 14h1v1h-1zM14 14h1v1h-1zM17 14h1v1h-1zM18 14h1v1h-1zM19 14h1v1h-1zM22 14h1v1h-1zM24 14h1v1h-1zM32 14h1v1h-1zM6 15h1v1h-1zM8 15h1v1h-1zM11 15h1v1h-1zM13 15h1v1h-1zM14 15h1v1h-1zM18 15h1v1h-1zM19 15h1v1h-1zM20 15h1v1h-1zM21 15h1v1h-1zM22 15h1v1h-1zM24 15h1v1h-1zM25 15h1v1h-1zM28 15h1v1h-1zM29 15h1v1h-1zM31 15h1v1h-1zM32 15h1v1h-1zM4 16h1v1h-1zM10 16h1v1h-1zM15 16h1v1h-1zM18 16h1v1h-1zM20 16h1v1h-1zM21 16h1v1h-1zM22 16h1v1h-1zM24 16h1v1h-1zM25 16h1v1h-1zM31 16h1v1h-1zM4 17h1v1h-1zM6 17h1v1h-1zM7 17h1v1h-1zM9 17h1v1h-1zM11 17h1v1h-1zM12 17h1v1h-1zM14 17h1v1h-1zM15 17h1v1h-1zM17 17h1v1h-1zM19 17h1v1h-1zM26 17h1v1h-1zM27 17h1v1h-1zM28 17h1v1h-1zM29 17h1v1h-1zM30 17h1v1h-1zM31 17h1v1h-1zM32 17h1v1h-1zM7 18h1v1h-1zM9 18h1v1h-1zM10 18h1v1h-1zM11 18h1v1h-1zM12 18h1v1h-1zM17 18h1v1h-1zM19 18h1v1h-1zM20 18h1v1h-1zM25 18h1v1h-1zM27 18h1v1h-1zM28 18h1v1h-1zM29 18h1v1h-1zM30 18h1v1h-1zM32 18h1v1h-1zM4 19h1v1h-1zM5 19h1v1h-1zM8 19h1v1h-1zM11 19h1v1h-1zM12 19h1v1h-1zM15 19h1v1h-1zM21 19h1v1h-1zM23 19h1v1h-1zM25 19h1v1h-1zM27 19h1v1h-1zM31 19h1v1h-1zM32 19h1v1h-1zM4 20h1v1h-1zM7 20h1v1h-1zM8 20h1v1h-1zM10 20h1v1h-1zM12 20h1v1h-1zM17 20h1v1h-1zM18 20h1v1h-1zM20 20h1v1h-1zM21 20h1v1h-1zM22 20h1v1h-1zM23 20h1v1h-1zM25 20h1v1h-1zM27 20h1v1h-1zM31 20h1v1h-1zM4 21h1v1h-1zM5 21h1v1h-1zM8 21h1v1h-1zM11 21h1v1h-1zM12 21h1v1h-1zM13 21h1v1h-1zM14 21h1v1h-1zM15 21h1v1h-1zM18 21h1v1h-1zM19 21h1v1h-1zM26 21h1v1h-1zM27 21h1v1h-1zM28 21h1v1h-1zM29 21h1v1h-1zM31 21h1v1h-1zM32 21h1v1h-1zM7 22h1v1h-1zM10 22h1v1h-1zM11 22h1v1h-1zM13 22h1v1h-1zM15 22h1v1h-1zM16 22h1v1h-1zM17 22h1v1h-1zM18 22h1v1h-1zM19 22h1v1h-1zM22 22h1v1h-1zM24 22h1v1h-1zM28 22h1v1h-1zM30 22h1v1h-1zM32 22h1v1h-1zM6 23h1v1h-1zM9 23h1v1h-1zM11 23h1v1h-1zM13 23h1v1h-1zM14 23h1v1h-1zM17 23h1v1h-1zM20 23h1v1h-1zM21 23h1v1h-1zM23 23h1v1h-1zM24 23h1v1h-1zM28 23h1v1h-1zM31 23h1v1h-1zM32 23h1v1h-1zM4 24h1v1h-1zM5 24h1v1h-1zM6 24h1v1h-1zM8 24h1v1h-1zM9 24h1v1h-1zM10 24h1v1h-1zM11 24h1v1h-1zM12 24h1v1h-1zM14 24h1v1h-1zM15 24h1v1h-1zM17 24h1v1h-1zM20 24h1v1h-1zM21 24h1v1h-1zM22 24h1v1h-1zM24 24h1v1h-1zM25 24h1v1h-1zM26 24h1v1h-1zM27 24h1v1h-1zM28 24h1v1h-1zM29 24h1v1h-1zM32 24h1v1h-1zM12 25h1v1h-1zM13 25h1v1h-1zM14 25h1v1h-1zM16 25h1v1h-1zM17 25h1v1h-1zM18 25h1v1h-1zM19 25h1v1h-1zM23 25h1v1h-1zM24 25h1v1h-1zM28 25h1v1h-1zM32 25h1v1h-1zM4 26h1v1h-1zM5 26h1v1h-1zM6 26h1v1h-1zM7 26h1v1h-1zM8 26h1v1h-1zM9 26h1v1h-1zM10 26h1v1h-1zM12 26h1v1h-1zM13 26h1v1h-1zM14 26h1v1h-1zM19 26h1v1h-1zM23 26h1v1h-1zM24 26h1v1h-1zM26 26h1v1h-1zM28 26h1v1h-1zM29 26h1v1h-1zM30 26h1v1h-1zM32 26h1v1h-1zM4 27h1v1h-1zM10 27h1v1h-1zM16 27h1v1h-1zM18 27h1v1h-1zM19 27h1v1h-1zM20 27h1v1h-1zM21 27h1v1h-1zM23 27h1v1h-1zM24 27h1v1h-1zM28 27h1v1h-1zM31 27h1v1h-1zM32 27h1v1h-1zM4 28h1v1h-1zM6 28h1v1h-1zM7 28h1v1h-1zM8 28h1v1h-1zM10 28h1v1h-1zM12 28h1v1h-1zM13 28h1v1h-1zM14 28h1v1h-1zM15 28h1v1h-1zM16 28h1v1h-1zM17 28h1v1h-1zM18 28h1v1h-1zM19 28h1v1h-1zM20 28h1v1h-1zM21 28h1v1h-1zM22 28h1v1h-1zM23 28h1v1h-1zM24 28h1v1h-1zM25 28h1v1h-1zM26 28h1v1h-1zM27 28h1v1h-1zM28 28h1v1h-1zM29 28h1v1h-1zM32 28h1v1h-1zM4 29h1v1h-1zM6 29h1v1h-1zM7 29h1v1h-1zM8 29h1v1h-1zM10 29h1v1h-1zM15 29h1v1h-1zM19 29h1v1h-1zM23 29h1v1h-1zM25 29h1v1h-1zM32 29h1v1h-1zM4 30h1v1h-1zM6 30h1v1h-1zM7 30h1v1h-1zM8 30h1v1h-1zM10 30h1v1h-1zM13 30h1v1h-1zM15 30h1v1h-1zM16 30h1v1h-1zM19 30h1v1h-1zM20 30h1v1h-1zM22 30h1v1h-1zM23 30h1v1h-1zM29 30h1v1h-1zM30 30h1v1h-1zM31 30h1v1h-1zM32 30h1v1h-1zM4 31h1v1h-1zM10 31h1v1h-1zM14 31h1v1h-1zM21 31h1v1h-1zM24 31h1v1h-1zM26 31h1v1h-1zM27 31h1v1h-1zM28 31h1v1h-1zM29 31h1v1h-1zM31 31h1v1h-1zM32 31h1v1h-1zM4 32h1v1h-1zM5 32h1v1h-1zM6 32h1v1h-1zM7 32h1v1h-1zM8 32h1v1h-1zM9 32h1v1h-1zM10 32h1v1h-1zM12 32h1v1h-1zM13 32h1v1h-1zM15 32h1v1h-1zM16 32h1v1h-1zM17 32h1v1h-1zM20 32h1v1h-1zM21 32h1v1h-1zM22 32h1v1h-1zM24 32h1v1h-1zM27 32h1v1h-1zM28 32h1v1h-1zM29 32h1v1h-1zM31 32h1v1h-1z" fill="#000"/></svg>';
+function boothActive(){return !!(state.booth&&state.booth.start);}
+function boothStats(b){var s=b.start,e=b.end||Date.now();var ks=myKnocks().filter(function(k){return k.ts>=s&&k.ts<=e&&k.source==='booth';});
+  var leads=ks.filter(function(k){return k.disp!=='sold';}).length,sold=ks.filter(function(k){return k.disp==='sold';}),comm=sold.reduce(function(a,k){return a+(k.commission||0);},0);
+  return {leads:leads,sold:sold.length,comm:comm,cpl:(b.cost&&(leads+sold.length))?b.cost/(leads+sold.length):0};}
+function renderBoothBar(){var el=$('#boothBar');if(!el)return;if(!boothActive()){el.innerHTML='';return;}var b=state.booth,s=boothStats(b);
+  el.innerHTML='<div class="card" style="border:1px solid #FFD700;margin-bottom:10px"><div class="card-h">🎪 '+esc(b.name||'Booth')+' <span class="ch-r">live</span></div><div class="help-note" style="margin:0">'+s.leads+' leads · '+s.sold+' sold · '+money(s.comm)+(b.cost?' · '+money(Math.round(s.cpl*100)/100)+' per lead':'')+' — new logs are tagged Booth</div><button class="btn-line" style="margin-top:8px" onclick="boothSheet()">Show QR / end booth</button></div>';}
+function boothSheet(){
+  var b=state.booth;
+  if(!boothActive()){
+    var log=(state.boothLog||[]).slice(-5).reverse().map(function(x){var s=x.stats||{};return '<div class="team-row"><span class="team-name">'+esc(x.name)+' · '+fmtDate(x.start)+'</span><span>'+(s.leads||0)+'L · '+(s.sold||0)+'S'+(x.cost?' · '+money(x.cost):'')+'</span></div>';}).join('');
+    openSheet('<div class="sheet-title">🎪 Start a booth / event</div><div class="sheet-desc">While a booth is running, every lead and sale you log is tagged <b>Booth / event</b> so you can see what the booth paid for.</div>'+
+      '<div class="field"><label>Event or venue</label><input id="bt_name" maxlength="80" placeholder="e.g. Redlands Thursday Market"></div>'+
+      '<div class="field"><label>Booth cost ($)</label><input id="bt_cost" type="number" inputmode="decimal" placeholder="0"></div>'+
+      '<button class="btn" id="bt_go">Start booth</button>'+(log?'<div class="section-lbl" style="margin-top:14px">Recent booths</div>'+log:'')+
+      '<button class="btn-line" style="margin-top:8px" onclick="closeSheet()">Close</button>');
+    $('#bt_go').onclick=function(){state.booth={name:safeStr($('#bt_name').value.trim(),80)||'Booth',cost:Math.max(0,parseFloat($('#bt_cost').value)||0),start:Date.now()};persist();renderBoothBar();boothSheet();};
+    return;
+  }
+  var s=boothStats(b);
+  openSheet('<div class="sheet-title">🎪 '+esc(b.name)+'</div>'+
+    '<div style="background:#fff;border-radius:14px;padding:14px;text-align:center;color:#000"><div style="font-weight:800;font-size:18px;margin-bottom:8px">Scan for your free home services check</div>'+
+    '<div style="width:72%;max-width:280px;margin:0 auto">'+LEAD_QR_SVG+'</div><div style="font-weight:700;margin-top:8px">(951) 251-3130</div></div>'+
+    '<div class="stat-grid" style="margin-top:12px"><div class="stat-tile"><div class="st-num">'+s.leads+'</div><div class="st-lbl">Leads logged</div></div><div class="stat-tile"><div class="st-num">'+s.sold+'</div><div class="st-lbl">Sold</div></div>'+
+    '<div class="stat-tile"><div class="st-num">'+money(s.comm)+'</div><div class="st-lbl">Commission</div></div><div class="stat-tile"><div class="st-num">'+(b.cost?money(Math.round(s.cpl*100)/100):'—')+'</div><div class="st-lbl">Cost per lead</div></div></div>'+
+    '<div class="help-note">QR scans land in your Jotform lead form. Log anyone you talk to here so the booth gets credit.</div>'+
+    '<button class="btn" id="bt_lead">+ Log a booth lead</button><button class="btn-line" id="bt_end" style="margin-top:8px">End booth</button><button class="btn-line" style="margin-top:8px" onclick="closeSheet()">Close</button>');
+  $('#bt_lead').onclick=function(){closeSheet();openDispositionForm('conv',{});};
+  $('#bt_end').onclick=function(){b.end=Date.now();b.stats=boothStats(b);state.boothLog=(state.boothLog||[]).concat([b]).slice(-60);state.booth=null;persist();renderBoothBar();closeSheet();toast('Booth ended · '+b.stats.leads+' leads · '+b.stats.sold+' sold');};
+}
+
+/* ════════ PERMITS & REGISTRATIONS ════════ */
+var PERMIT_PRESETS=['Alarm agent registration (BSIS)','City solicitor permit','ADT dealer badge / ID','Frontier / PerfectVision rep ID','EarthLink reseller ID','Verizon rep credential'];
+function permits(){state.permits=Array.isArray(state.permits)?state.permits:[];return state.permits;}
+function permitDays(x){var t=Date.parse(x.exp+'T23:59:00');return isFinite(t)?Math.floor((t-Date.now())/86400000):null;}
+function permitSheet(){
+  var ps=permits().slice().sort(function(a,b){return (permitDays(a)||9e9)-(permitDays(b)||9e9);});
+  var rows=ps.map(function(x){var d=permitDays(x),c=d==null?'':d<0?'cb-warn':d<=30?'cb-mid':'cb-ok',t=d==null?'no date':d<0?'EXPIRED':d===0?'expires today':d+' days left';
+    return '<div class="team-row"><span class="team-name">'+esc(x.label)+'<br><small style="opacity:.7">'+esc(x.exp||'')+'</small></span><span class="cb-badge '+c+'">'+t+'</span><button class="chip" data-pdel="'+x.id+'">✕</button></div>';}).join('');
+  openSheet('<div class="sheet-title">📇 Permits &amp; registrations</div><div class="sheet-desc">You get an alert 30 days before anything expires, and again when it does. Saved on this phone.</div>'+
+    (rows||'<div class="empty"><span class="e-ic">📇</span>Nothing added yet.</div>')+
+    '<div class="field" style="margin-top:12px"><label>What is it</label><input id="pm_label" list="pm_list" maxlength="80" placeholder="City solicitor permit — Redlands"><datalist id="pm_list">'+PERMIT_PRESETS.map(function(x){return '<option value="'+esc(x)+'">';}).join('')+'</datalist></div>'+
+    '<div class="field"><label>Expires</label><input id="pm_exp" type="date"></div><button class="btn" id="pm_add">Add</button><button class="btn-line" style="margin-top:8px" onclick="closeSheet()">Close</button>');
+  $('#pm_add').onclick=function(){var l=safeStr($('#pm_label').value.trim(),80),e=$('#pm_exp').value;if(!l||!/^\d{4}-\d{2}-\d{2}$/.test(e)){toast('Add a name and expiry date');return;}permits().push({id:uid(),label:l,exp:e});persist();permitSheet();};
+  $$('[data-pdel]',sheetEl).forEach(function(b){b.onclick=function(){state.permits=permits().filter(function(x){return x.id!==b.dataset.pdel;});persist();permitSheet();};});
+}
+function checkPermitAlerts(){
+  var key='permitAlert-'+todayKey(); if(_alerted[key])return; _alerted[key]=1;
+  var due=permits().filter(function(x){var d=permitDays(x);return d!=null&&d<=30;});
+  if(!due.length)return;
+  var x=due.sort(function(a,b){return permitDays(a)-permitDays(b);})[0],d=permitDays(x);
+  toast('📇 '+esc(x.label)+(d<0?' has EXPIRED':' expires in '+d+' day'+(d===1?'':'s'))+(due.length>1?' (+'+(due.length-1)+' more)':''),'Open',permitSheet,9000);
+}
+
+/* ════════ CUSTOMER FOLLOW-UP (opted-in texts only) ════════ */
+var FU_STEPS=[
+  {k:'d1',day:1,label:'Thank-you + review',msg:function(k){return 'Hi '+(k.firstName||'there')+', it’s '+repFirst()+' with Complete Home Today. Thanks again for setting up your service! If everything went well, a quick review helps us a lot'+(state.reviewUrl?': '+state.reviewUrl:'.')+' Reply STOP to opt out.';}},
+  {k:'d7',day:7,label:'Referral ask',msg:function(k){return 'Hi '+(k.firstName||'there')+', '+repFirst()+' here. Glad you’re set up! Most of my customers come from neighbors. Who on your street should I talk to next? Reply STOP to opt out.';}},
+  {k:'d30',day:30,label:'30-day check-in',msg:function(k){return 'Hi '+(k.firstName||'there')+', '+repFirst()+' with Complete Home Today checking in at the one-month mark. Is everything working the way you expected? Reply STOP to opt out.';}}
+];
+function repFirst(){var r=(state.reps||[]).filter(function(x){return x.id===state.currentRepId;})[0];return r&&r.name?String(r.name).split(' ')[0]:'your rep';}
+function textWindowOpen(){var hr=new Date().getHours();return hr>=8&&hr<21;}
+function followSheet(){
+  var now=Date.now(),open=textWindowOpen();
+  var sold=myKnocks().filter(function(k){return k.disp==='sold'&&(k.stage||'sold')!=='cancelled';});
+  var due=[];
+  sold.forEach(function(k){var base=k.schedule||k.ts;k.fu=k.fu||{};FU_STEPS.forEach(function(s){if(k.fu[s.k])return;var at=base+s.day*86400000;if(at<=now)due.push({k:k,s:s,at:at});});});
+  due.sort(function(a,b){return a.at-b.at;});
+  var rows=due.slice(0,40).map(function(x,i){var k=x.k,ok=k.consent&&k.phone;
+    return '<div class="inst-card"><div class="plb-name">'+esc(knockTitle(k))+' · '+esc(x.s.label)+'</div><div class="plb-extra">'+(ok?'opted in · '+esc(k.phone):'no text opt-in on file — call or ask in person')+'</div>'+
+      '<div class="stage-row">'+(ok?'<button class="stage-b" data-fsms="'+i+'"'+(open?'':' disabled')+'>💬 Text</button>':'')+'<button class="stage-b" data-fcopy="'+i+'">📋 Copy</button><button class="stage-b" data-fdone="'+i+'">✓ Done</button></div></div>';}).join('');
+  openSheet('<div class="sheet-title">📲 Customer follow-ups</div><div class="sheet-desc">Day 1 thank-you + review, day 7 referral ask, day 30 check-in. Texts only go to customers who gave TCPA consent, only 8 AM–9 PM, and every message says Reply STOP.'+(open?'':' <b>Texting is closed right now (outside 8 AM–9 PM).</b>')+'</div>'+
+    '<div class="field"><label>Google review link (optional)</label><input id="fu_rev" type="url" maxlength="300" placeholder="https://g.page/r/..." value="'+esc(state.reviewUrl||'')+'"></div>'+
+    (rows||'<div class="empty"><span class="e-ic">📲</span>No follow-ups due.</div>')+'<button class="btn-line" style="margin-top:8px" onclick="closeSheet()">Close</button>');
+  $('#fu_rev').onchange=function(){var v=this.value.trim();state.reviewUrl=/^https:\/\//.test(v)?safeStr(v,300):'';persist();};
+  function mark(i){var x=due[i];var f=Object.assign({},x.k.fu||{});f[x.s.k]=Date.now();updateKnock(x.k.id,{fu:f});}
+  $$('[data-fsms]',sheetEl).forEach(function(b){b.onclick=function(){if(!textWindowOpen()){toast('Texting is only 8 AM–9 PM');return;}var x=due[+b.dataset.fsms];location.href='sms:'+encodeURIComponent(x.k.phone)+'?&body='+encodeURIComponent(x.s.msg(x.k));mark(+b.dataset.fsms);setTimeout(followSheet,600);};});
+  $$('[data-fcopy]',sheetEl).forEach(function(b){b.onclick=function(){var x=due[+b.dataset.fcopy];try{navigator.clipboard.writeText(x.s.msg(x.k));toast('Copied');}catch(e){toast('Copy failed');}};});
+  $$('[data-fdone]',sheetEl).forEach(function(b){b.onclick=function(){mark(+b.dataset.fdone);followSheet();};});
+}
+function startAlerts(){ checkDueAlerts(); checkPermitAlerts(); if(alertTimer)clearInterval(alertTimer); alertTimer=setInterval(function(){checkDueAlerts();checkPermitAlerts();},60000); }
 function renderBadges(){
   var box=$('#badgesBody'); if(!box)return;
   var rid=state.currentRepId, mine=state.knocks.filter(function(k){return k.repId===rid;});
@@ -7785,7 +7875,7 @@ var _tabRender={radar:function(){renderRadar();renderRadarConn();},pipeline:func
 var _tabStale={};
 function activeTabName(){ var t=document.querySelector('.tab.active'); return t?t.dataset.tab:'map'; }
 function renderAll(){
-  renderTally(); updateRepChip();
+  renderTally(); updateRepChip(); renderBoothBar();
   var cur=activeTabName();
   Object.keys(_tabRender).forEach(function(n){
     if(n===cur){ try{_tabRender[n]();}catch(e){} _tabStale[n]=false; } else _tabStale[n]=true;
