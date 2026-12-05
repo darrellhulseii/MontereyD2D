@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://*.gstatic.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.googleapis.com https://*.gstatic.com; font-src 'self' data: https://fonts.gstatic.com https://*.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://api.open-meteo.com https://wttr.in https://speed.cloudflare.com https://overpass-api.de https://overpass.kumi.systems https://maps.googleapis.com https://*.supabase.co https://*.googleapis.com https://*.google.com https://*.gstatic.com https://*.ggpht.com; worker-src 'self' blob: https://*.googleapis.com; manifest-src 'self' blob:; child-src 'self' blob: https://*.google.com; frame-src 'self' https://*.google.com https://*.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://*.gstatic.com https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.googleapis.com https://*.gstatic.com; font-src 'self' data: https://fonts.gstatic.com https://*.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://api.open-meteo.com https://wttr.in https://speed.cloudflare.com https://overpass-api.de https://overpass.kumi.systems https://maps.googleapis.com https://*.supabase.co https://*.googleapis.com https://*.google.com https://*.gstatic.com https://*.ggpht.com; worker-src 'self' blob: https://*.googleapis.com; manifest-src 'self' blob:; child-src 'self' blob: https://*.google.com; frame-src 'self' https://*.google.com https://*.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <style id="krFrameGuard">html{display:none!important}</style>
@@ -1406,6 +1406,22 @@ function money(n){n=Number(n);return '$'+(isFinite(n)?n:0).toLocaleString();}
 var SAFE_ID=/^[A-Za-z0-9_.:-]{1,80}$/;
 function safeColor(c){c=String(c||'');return /^#[0-9a-fA-F]{3,8}$/.test(c)?c:'#8aa0b8';}
 function safeStr(v,max){return v==null?'':String(v).slice(0,max||2000);}
+function safeNum(v,max){v=Number(v);return isFinite(v)&&v>0?Math.min(v,max||1e7):0;}
+function safeLat(v){v=Number(v);return isFinite(v)&&v>=-90&&v<=90?v:null;}
+function safeLng(v){v=Number(v);return isFinite(v)&&v>=-180&&v<=180?v:null;}
+/* Team-database stats are only trusted as plain, bounded numbers: blocks script injection and forged values. */
+var STAT_KEYS=['doors','contacts','appts','sold','commission','vas','voip','cell','cellRate','sec','secRate'];
+function cleanStats(st){
+  var o={}; if(!st||typeof st!=='object')return o;
+  ['today','week','30d','year','all'].forEach(function(r){ var s=st[r]; if(!s||typeof s!=='object')return; var c={};
+    STAT_KEYS.forEach(function(k){ c[k]=/Rate$/.test(k)?Math.round(safeNum(s[k],100)):(k==='commission'?safeNum(s[k],1e7):Math.round(safeNum(s[k],1e6))); }); o[r]=c; });
+  if(st.loc&&typeof st.loc==='object'){var la=safeLat(st.loc.lat),lo=safeLng(st.loc.lng); if(la!==null&&lo!==null)o.loc={lat:la,lng:lo,ts:safeNum(st.loc.ts,9e15)};}
+  if(Array.isArray(st.pts))o.pts=st.pts.slice(0,2000).map(function(pp){var la=safeLat(pp&&pp[0]),lo=safeLng(pp&&pp[1]);return la!==null&&lo!==null?[la,lo]:null;}).filter(Boolean);
+  if(Array.isArray(st.wins))o.wins=st.wins.slice(0,100).filter(function(w){return w&&typeof w==='object';});
+  if(st.terr&&typeof st.terr==='object'){var t={},n=0; Object.keys(st.terr).forEach(function(id){ var v=st.terr[id]; if(n>=200||!SAFE_ID.test(id)||!v)return;
+    var la=safeLat(v.lat),lo=safeLng(v.lng),r=safeNum(v.r,50000); if(la===null||lo===null||r<50)return; t[id]={lat:la,lng:lo,r:r}; n++; }); o.terr=t;}
+  return o;
+}
 /* New Owner records: sold date (YYYY-MM-DD) + sold price (number). Older 'hot' (New Hot Lead) records
    are converted here — their "Recently sold 10/8/26 · $720,000 · NEW MOVER — needs internet" note is
    parsed into the two fields, and the note is cleared when it was only that stock text. */
@@ -1436,11 +1452,12 @@ function sanitizeKnock(k){
   if(o.soldDate!=null){o.soldDate=safeStr(o.soldDate,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(o.soldDate))delete o.soldDate;}
   if(o.soldPrice!=null){var sp=Number(o.soldPrice);if(isFinite(sp)&&sp>=0)o.soldPrice=sp;else delete o.soldPrice;}
   if(typeof DMAP!=='undefined'&&!DMAP[o.disp])o.disp='lead';
-  ['ts','updatedTs','commission'].forEach(function(f){ if(o[f]!=null){var n=Number(o[f]);o[f]=isFinite(n)?n:0;} });
-  ['lat','lng'].forEach(function(f){ if(o[f]!=null){var n=Number(o[f]);o[f]=isFinite(n)?n:null;} });
+  ['ts','updatedTs'].forEach(function(f){ if(o[f]!=null)o[f]=safeNum(o[f],9e15); });
+  if(o.commission!=null)o.commission=safeNum(o.commission,50000);
+  if(o.lat!=null)o.lat=safeLat(o.lat); if(o.lng!=null)o.lng=safeLng(o.lng);
   if(o.schedule!=null&&typeof o.schedule!=='number'){var sc=typeof o.schedule==='string'?Date.parse(o.schedule):NaN;o.schedule=isFinite(sc)?sc:null;}
   ['products','vas'].forEach(function(f){ o[f]=Array.isArray(o[f])?o[f].slice(0,50).map(function(x){return safeStr(x,120);}):[]; });
-  if(o.qty&&typeof o.qty==='object'){var q={};Object.keys(o.qty).slice(0,50).forEach(function(n){var v=Number(o.qty[n]);if(isFinite(v))q[safeStr(n,120)]=v;});o.qty=q;}else o.qty={};
+  if(o.qty&&typeof o.qty==='object'){var q={};Object.keys(o.qty).slice(0,50).forEach(function(n){var v=Math.round(Number(o.qty[n]));if(isFinite(v)&&v>=1)q[safeStr(n,120)]=Math.min(v,10);});o.qty=q;}else o.qty={};
   return o;
 }
 function csvSafe(c){c=String(c==null?'':c);return (/^[=+\-@\t\r]/.test(c)&&!/^-?\d+(\.\d+)?$/.test(c))?"'"+c:c;}
@@ -2480,6 +2497,37 @@ var SEED_NO_JT_20261126=[["4728 Avenida Del Sol, Joshua Tree, CA 92252", "2026-1
         try{if(typeof renderAll==='function')renderAll();}catch(e){}
         try{if(typeof refreshMarkers==='function')refreshMarkers();}catch(e){}
         try{if(typeof toast==='function')toast('<b>'+added.length+' New Owner records loaded</b> · Joshua Tree area · geocoding now',null,null,5000);}catch(e){}
+      },3400);
+    }
+  }catch(e){}
+})();
+/* ════════ SEEDED SOLD-HOME LEADS — Moreno Valley area new owners, sold 11/23–11/30/26 (Moreno Valley, Perris, Riverside, Beaumont, Nuevo) (New Owner) ════════ */
+/* [address, date sold YYYY-MM-DD, price sold]. Excludes vacant lots, mobile homes and gated communities (Four Seasons / likely Altis 55+ in Beaumont). */
+var SEED_NO_MV_20261130=[["23034 Mansfield, Moreno Valley, CA 92557", "2026-11-26", 525000], ["26097 Stargazer Ave, Moreno Valley, CA 92555", "2026-11-25", 610000], ["17859 Camino Del Rey, Moreno Valley, CA 92551", "2026-11-24", 525000], ["14505 Muirfield St, Moreno Valley, CA 92555", "2026-11-25", 505000], ["25936 Corte Antigua, Moreno Valley, CA 92551", "2026-11-28", 460000], ["24398 Katrina, Moreno Valley, CA 92551", "2026-11-25", 479000], ["11686 Sandpiper Ct, Moreno Valley, CA 92557", "2026-11-25", 540000], ["24732 Eucalyptus, Moreno Valley, CA 92553", "2026-11-25", 629000], ["13862 Passion Flower Way, Moreno Valley, CA 92555", "2026-11-25", 529990], ["25417 Sand Creek, Moreno Valley, CA 92557", "2026-11-24", 610000], ["27191 Stardust Ave, Moreno Valley, CA 92555", "2026-11-25", 618370], ["9726 Ripplecreek, Moreno Valley, CA 92557", "2026-11-23", 550000], ["12888 Valley Springs, Moreno Valley, CA 92553", "2026-11-24", 475000], ["12425 Brewster, Moreno Valley, CA 92555", "2026-11-24", 579000], ["27574 Corte Del Sol, Moreno Valley, CA 92555", "2026-11-23", 765000], ["297 Grand Sky Ln, Perris, CA 92570", "2026-11-30", 781985], ["4062 Brennan, Perris, CA 92552", "2026-11-26", 500000], ["945 Dolphin Dr, Perris, CA 92571", "2026-11-25", 450000], ["518 Lassa Way, Perris, CA 92571", "2026-11-26", 500000], ["17720 Copper Queen, Perris, CA 92570", "2026-11-26", 1099999], ["1273 Trojan Cir, Perris, CA 92571", "2026-11-27", 603568], ["1264 Trojan Cir, Perris, CA 92571", "2026-11-27", 587539], ["1260 Trojan Cir, Perris, CA 92571", "2026-11-27", 521655], ["27279 Fossil Cv, Perris, CA 92571", "2026-11-25", 627961], ["736 Augusta Dr, Perris, CA 92571", "2026-11-25", 590000], ["387 Turquoise, Perris, CA 92571", "2026-11-25", 445000], ["1203 Gonzaga Cir, Perris, CA 92571", "2026-11-25", 599990], ["17075 Multiview, Perris, CA 92570", "2026-11-24", 625000], ["287 Tradition St, Perris, CA 92571", "2026-11-24", 415000], ["232 1st St, Perris, CA 92570", "2026-11-24", 525000], ["1324 Aberdeen Wy, Perris, CA 92571", "2026-11-24", 668990], ["1513 Kauffman St, Perris, CA 92571", "2026-11-23", 710763], ["217 E 5th St, Perris, CA 92570", "2026-11-24", 680000], ["661 Roadrunner, Perris, CA 92570", "2026-11-24", 310000], ["1938 Apostle, Riverside, CA 92506", "2026-11-30", 1689000], ["11349 Parkfield, Riverside, CA 92505", "2026-11-27", 755000], ["11142 Thrush Dr, Riverside, CA 92505", "2026-11-25", 470000], ["11016 Arrowwood, Riverside, CA 92505", "2026-11-28", 620000], ["8921 Glencoe, Riverside, CA 92503", "2026-11-27", 550000], ["1137 Pamplona Dr, Riverside, CA 92508", "2026-11-25", 1200000], ["7951 Temecula, Riverside, CA 92503", "2026-11-25", 533000], ["9836 Bolton Ave, Riverside, CA 92503", "2026-11-28", 605000], ["9214 53rd St, Riverside, CA 92509", "2026-11-29", 615000], ["12563 Avocado, Riverside, CA 92503", "2026-11-25", 940000], ["11610 Cornell Ave, Riverside, CA 92507", "2026-11-26", 730000], ["3209 Brockton Ave, Riverside, CA 92501", "2026-11-25", 512000], ["1076 Los Altos Ct, Riverside, CA 92507", "2026-11-25", 695000], ["5740 Via Cervantes, Riverside, CA 92506", "2026-11-26", 690000], ["7133 Flourish St, Riverside, CA 92507", "2026-11-27", 641599], ["3496 Crowell, Riverside, CA 92504", "2026-11-24", 560000], ["11231 Campbell, Riverside, CA 92505", "2026-11-25", 625000], ["16498 Ginger Creek, Riverside, CA 92504", "2026-11-24", 1800000], ["9689 Scioscia St, Riverside, CA 92503", "2026-11-24", 735000], ["165 Cottonwood Ave, Riverside, CA 92506", "2026-11-25", 790000], ["3364 Cedar, Riverside, CA 92501", "2026-11-25", 764000], ["19201 El Gallo St, Riverside, CA 92508", "2026-11-25", 732000], ["3181 Quarry Dr, Riverside, CA 92509", "2026-11-23", 775000], ["3424 Mono Dr, Riverside, CA 92506", "2026-11-24", 675000], ["17509 Cedarwood Dr, Riverside, CA 92503", "2026-11-24", 830000], ["6623 Eva Pl, Riverside, CA 92504", "2026-11-26", 607000], ["5310 Beach St, Riverside, CA 92509", "2026-11-24", 725000], ["3073 Date, Riverside, CA 92507", "2026-11-24", 330000], ["6930 Sandtrack, Riverside, CA 92506", "2026-11-24", 2350000], ["6336 Glen Aire Ave, Riverside, CA 92506", "2026-11-23", 640000], ["8673 Northstar Dr, Riverside, CA 92508", "2026-11-23", 619990], ["6267 Sheridan Ct, Riverside, CA 92504", "2026-11-23", 625000], ["3457 Sunnyside Dr, Riverside, CA 92506", "2026-11-27", 512500], ["9560 Glenmore Forest Dr, Riverside, CA 92508", "2026-11-23", 715000], ["1650 Woodlands, Beaumont, CA 92223", "2026-11-25", 479000], ["1379 Palm Ave, Beaumont, CA 92223", "2026-11-27", 485000], ["34932 Middlecoff Ct, Beaumont, CA 92223", "2026-11-24", 799000], ["977 Blackhawk Dr, Beaumont, CA 92223", "2026-11-24", 350000], ["11233 Runyan Rd, Beaumont, CA 92223", "2026-11-24", 515000], ["22288 Crown Princess Ct, Nuevo, CA 92567", "2026-11-25", 930000]];
+(function(){
+  try{
+    if(state.seedNoMV_20261130){return;}
+    var norm=function(a){return String(a||'').toLowerCase().replace(/\./g,'').replace(/\s+/g,' ').trim();};
+    var seen={};
+    state.knocks.forEach(function(k){var a=norm(k.address);if(a)seen[a]=1;});
+    var added=[];
+    SEED_NO_MV_20261130.forEach(function(r){
+      var addr=String(r[0]||'').trim(), key=norm(addr);
+      if(!addr||seen[key])return; seen[key]=1;
+      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+        firstName:'',address:addr,phone:'',notes:'',soldDate:r[1],soldPrice:r[2],schedule:null,
+        products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
+      state.knocks.push(rec); added.push(rec);
+    });
+    state.seedNoMV_20261130=1;
+    try{persist();}catch(e){}
+    if(added.length){
+      setTimeout(function(){
+        try{if(typeof leadsPushRows==='function')leadsPushRows(added);}catch(e){}
+        try{if(typeof geocodeLeads==='function')geocodeLeads(added);}catch(e){}
+        try{if(typeof renderAll==='function')renderAll();}catch(e){}
+        try{if(typeof refreshMarkers==='function')refreshMarkers();}catch(e){}
+        try{if(typeof toast==='function')toast('<b>'+added.length+' New Owner records loaded</b> · Moreno Valley area · geocoding now',null,null,5000);}catch(e){}
       },3400);
     }
   }catch(e){}
@@ -4006,8 +4054,8 @@ function quoteSheet(){
       '<div class="field q-dep" id="qNowTvWrap" style="display:none;margin-top:8px"><label>TV provider</label><select id="qNowTvProv">'+tvOpts+'</select></div>'+
       '<label class="q-trow"><span>Home phone?</span><input type="checkbox" id="qNowPhone"></label>'+
       '<label class="q-trow"><span>Mobile / cellular?</span><input type="checkbox" id="qNowCell"></label>'+
-      '<div class="field q-dep" id="qNowCellWrap" style="display:none;margin-top:8px"><label>How many lines</label><input type="number" inputmode="numeric" id="qNowLines" placeholder="e.g. 3"></div>'+
-      '<div class="field"><label>How much is the bill? ($/mo)</label><input type="number" inputmode="decimal" id="qNow" placeholder="e.g. 180"></div>'+
+      '<div class="field q-dep" id="qNowCellWrap" style="display:none;margin-top:8px"><label>How many lines</label><input min="0" type="number" inputmode="numeric" id="qNowLines" placeholder="e.g. 3"></div>'+
+      '<div class="field"><label>How much is the bill? ($/mo)</label><input min="0" type="number" inputmode="decimal" id="qNow" placeholder="e.g. 180"></div>'+
       '<div class="field"><label>How long have they had it?</label><select id="qNowTenure"><option>Less than 1 year</option><option>1\u20132 years</option><option>2+ years</option><option>Not sure</option></select></div>'+
       '<div class="q-photo"><span class="q-mini">Photo of current bill (optional)</span><br><input type="file" id="qNowPhoto" accept="image/*" style="margin-top:6px"><div id="qNowPhotoPrev"></div></div>'+
     '</div>'+
@@ -4017,9 +4065,9 @@ function quoteSheet(){
       '<label class="q-trow q-fonly"><span>Add YouTube TV <i>(Frontier)</i></span><input type="checkbox" id="qYtv"></label>'+
       '<label class="q-trow q-fonly"><span>Verizon Mobile + Home discount (\u2212$15)</span><input type="checkbox" id="qMh"></label>'+
       '<label class="q-trow"><span>Still want home phone?</span><input type="checkbox" id="qPhone"></label>'+
-      '<div class="field q-dep" id="qPhoneWrap" style="display:none;margin-top:8px"><label>Home phone price ($/mo \u2014 enter quoted)</label><input type="number" inputmode="decimal" id="qPhonePrice" placeholder="price varies"></div>'+
+      '<div class="field q-dep" id="qPhoneWrap" style="display:none;margin-top:8px"><label>Home phone price ($/mo \u2014 enter quoted)</label><input min="0" type="number" inputmode="decimal" id="qPhonePrice" placeholder="price varies"></div>'+
       '<label class="q-trow q-eonly"><span>Add EarthLink cellular <i>(EarthLink)</i></span><input type="checkbox" id="qCell"></label>'+
-      '<div class="q-dep" id="qCellWrap" style="display:none;margin-top:8px"><div class="field"><label>How many lines</label><input type="number" inputmode="numeric" id="qCellLines" placeholder="e.g. 2"></div><div class="field"><label>Price per line ($/mo \u2014 enter quoted)</label><input type="number" inputmode="decimal" id="qCellPrice" placeholder="price varies"></div></div>'+
+      '<div class="q-dep" id="qCellWrap" style="display:none;margin-top:8px"><div class="field"><label>How many lines</label><input min="0" type="number" inputmode="numeric" id="qCellLines" placeholder="e.g. 2"></div><div class="field"><label>Price per line ($/mo \u2014 enter quoted)</label><input min="0" type="number" inputmode="decimal" id="qCellPrice" placeholder="price varies"></div></div>'+
       '<div class="q-sec-h" style="margin-top:14px;color:var(--muted)">Value-added services</div>'+
       '<div id="qVasBox">'+vasRows('Frontier')+'</div>'+
       '<label class="q-trow" style="margin-top:12px"><span>\ud83d\udcf1 Add Verizon mobile lines</span><input type="checkbox" id="qVz"></label>'+
@@ -4034,8 +4082,8 @@ function quoteSheet(){
       '<label class="q-trow" style="margin-top:12px"><span>\ud83d\udee1\ufe0f Add ADT security</span><input type="checkbox" id="qAdt"></label>'+
       '<div class="q-dep" id="qAdtWrap" style="display:none;margin-top:8px">'+
         '<div class="field"><label>Package</label><select id="qAdtPkg">'+Q_ADT.map(function(a){return '<option value="'+a.id+'">'+esc(a.label)+'</option>';}).join('')+'</select></div>'+
-        '<div class="field"><label>Monthly monitoring ($/mo \u2014 from your Quikview card)</label><input type="number" inputmode="decimal" id="qAdtMo" placeholder="____"></div>'+
-        '<div class="field"><label>Due today ($, one-time)</label><input type="number" inputmode="decimal" id="qAdtUp" placeholder="____"></div>'+
+        '<div class="field"><label>Monthly monitoring ($/mo \u2014 from your Quikview card)</label><input min="0" type="number" inputmode="decimal" id="qAdtMo" placeholder="____"></div>'+
+        '<div class="field"><label>Due today ($, one-time)</label><input min="0" type="number" inputmode="decimal" id="qAdtUp" placeholder="____"></div>'+
         '<div class="help-note" style="margin:6px 0 0">Prices you type are remembered on this phone for each package. 24-month monitoring agreement \u00b7 subject to credit approval \u00b7 3-business-day right to cancel.</div>'+
       '</div>'+
     '</div>'+
@@ -4058,8 +4106,8 @@ function quoteSheet(){
     var big=(svc==='Frontier'&&['1G','2G','5G','7G'].indexOf(pl.id)>-1);
     if(svc==='Frontier' && $('#qYtv') && $('#qYtv').checked){ items.push({k:'YouTube TV',v:82.99,note:'$10/mo off \u00d7 12'}); tot+=82.99; }
     $$('.qvas',sheetEl).forEach(function(c){ if(c.checked){ var pr=+c.dataset.price; if(big&&c.value==='fwhw'){ items.push({k:c.dataset.label,v:0,note:'included on 1 Gig+'}); return; } items.push({k:c.dataset.label,v:pr}); tot+=pr; } });
-    if($('#qPhone') && $('#qPhone').checked){ var hp=parseFloat(($('#qPhonePrice')||{}).value)||0; items.push({k:'Home phone',v:hp}); tot+=hp; }
-    if(svc==='EarthLink' && $('#qCell') && $('#qCell').checked){ var ln=parseInt(($('#qCellLines')||{}).value,10)||0, pp=parseFloat(($('#qCellPrice')||{}).value)||0, ct=ln*pp; items.push({k:'EarthLink cellular \u00d7 '+ln+(pp?(' @ '+money(pp)):''),v:ct}); tot+=ct; }
+    if($('#qPhone') && $('#qPhone').checked){ var hp=safeNum(($('#qPhonePrice')||{}).value,10000); items.push({k:'Home phone',v:hp}); tot+=hp; }
+    if(svc==='EarthLink' && $('#qCell') && $('#qCell').checked){ var ln=Math.round(safeNum(($('#qCellLines')||{}).value,20)), pp=safeNum(($('#qCellPrice')||{}).value,10000), ct=ln*pp; items.push({k:'EarthLink cellular \u00d7 '+ln+(pp?(' @ '+money(pp)):''),v:ct}); tot+=ct; }
     if(svc==='Frontier' && $('#qMh') && $('#qMh').checked){ items.push({k:'Verizon Mobile + Home discount',v:-15}); tot-=15; }
     var vzOn=$('#qVz')&&$('#qVz').checked, vzLines=0, adtOn=$('#qAdt')&&$('#qAdt').checked, adtUp=0;
     if(vzOn){
@@ -4072,12 +4120,12 @@ function quoteSheet(){
       if($('#qVzNg')&&$('#qVzNg').checked&&vzLines>=3){ items.push({k:'National Growth 2.0 (3+ lines)',v:-10}); tot-=10; }
     }
     if(adtOn){
-      var ap=($('#qAdtPkg')||{}).value||'secure', am=parseFloat(($('#qAdtMo')||{}).value)||0; adtUp=parseFloat(($('#qAdtUp')||{}).value)||0;
+      var ap=($('#qAdtPkg')||{}).value||'secure', am=safeNum(($('#qAdtMo')||{}).value,10000); adtUp=safeNum(($('#qAdtUp')||{}).value,100000);
       var albl=(Q_ADT.filter(function(a){return a.id===ap;})[0]||{}).label||ap;
       items.push({k:'ADT '+albl+' monitoring',v:am,note:am?'24-month agreement':'enter price from Quikview card'}); tot+=am;
     }
     if(tot<0)tot=0;
-    var now=parseFloat(($('#qNow')||{}).value)||0;
+    var now=safeNum(($('#qNow')||{}).value,10000);
     var h='<div class="q-compare">'+
       '<div class="q-col"><div class="q-col-h">They pay now</div><div class="q-col-amt">'+(now>0?money(now):'\u2014')+'</div><div class="q-col-sub">per month</div></div>'+
       '<div class="q-col ours"><div class="q-col-h">Complete Home</div><div class="q-col-amt">'+money(Math.round(tot*100)/100)+'</div><div class="q-col-sub">per month</div></div>'+
@@ -4129,7 +4177,7 @@ function quoteSheet(){
     var L=[]; L.push('Hi,'); L.push('');
     L.push('Here is the comparison we went over:'); L.push('');
     L.push('WHAT YOU HAVE NOW'); L.push(prov+(now>0?(': '+money(now)+'/mo'):''));
-    var ext=[]; if($('#qNowTv')&&$('#qNowTv').checked)ext.push('TV'); if($('#qNowPhone')&&$('#qNowPhone').checked)ext.push('home phone'); if($('#qNowCell')&&$('#qNowCell').checked){var ln=parseInt(($('#qNowLines')||{}).value,10)||0; ext.push('mobile'+(ln?(' ('+ln+' lines)'):''));}
+    var ext=[]; if($('#qNowTv')&&$('#qNowTv').checked)ext.push('TV'); if($('#qNowPhone')&&$('#qNowPhone').checked)ext.push('home phone'); if($('#qNowCell')&&$('#qNowCell').checked){var ln=Math.round(safeNum(($('#qNowLines')||{}).value,20)); ext.push('mobile'+(ln?(' ('+ln+' lines)'):''));}
     if(ext.length)L.push('Includes: '+ext.join(', '));
     L.push(''); L.push('COMPLETE HOME \u2014 '+svc.toUpperCase());
     items.forEach(function(it){ L.push('  '+it.k+': '+(it.v<0?('-'+money(Math.abs(it.v))):money(Math.round(it.v*100)/100))+'/mo'); });
@@ -5654,7 +5702,7 @@ function boothSheet(){
     var log=(state.boothLog||[]).slice(-5).reverse().map(function(x){var s=x.stats||{};return '<div class="team-row"><span class="team-name">'+esc(x.name)+' · '+fmtDate(x.start)+'</span><span>'+(s.leads||0)+'L · '+(s.sold||0)+'S'+(x.cost?' · '+money(x.cost):'')+'</span></div>';}).join('');
     openSheet('<div class="sheet-title">🎪 Start a booth / event</div><div class="sheet-desc">While a booth is running, every lead and sale you log is tagged <b>Booth / event</b> so you can see what the booth paid for.</div>'+
       '<div class="field"><label>Event or venue</label><input id="bt_name" maxlength="80" placeholder="e.g. Redlands Thursday Market"></div>'+
-      '<div class="field"><label>Booth cost ($)</label><input id="bt_cost" type="number" inputmode="decimal" placeholder="0"></div>'+
+      '<div class="field"><label>Booth cost ($)</label><input min="0" id="bt_cost" type="number" inputmode="decimal" placeholder="0"></div>'+
       '<button class="btn" id="bt_go">Start booth</button>'+(log?'<div class="section-lbl" style="margin-top:14px">Recent booths</div>'+log:'')+
       '<button class="btn-line" style="margin-top:8px" onclick="closeSheet()">Close</button>');
     $('#bt_go').onclick=function(){state.booth={name:safeStr($('#bt_name').value.trim(),80)||'Booth',cost:Math.max(0,parseFloat($('#bt_cost').value)||0),start:Date.now()};persist();renderBoothBar();boothSheet();};
@@ -5844,17 +5892,17 @@ function metricTargetSheet(){
   var t=metricTargets();
   openSheet('<div class="sheet-title">\u2699 Daily targets</div>'+
     '<div class="sheet-desc">Per selling day. Estimates multiply these by the number of days you logged doors.</div>'+
-    '<div class="field"><label>Doors knocked</label><input type="number" id="tgD" inputmode="numeric" value="'+t.doors+'"></div>'+
-    '<div class="field"><label>Conversations</label><input type="number" id="tgC" inputmode="numeric" value="'+t.conv+'"></div>'+
-    '<div class="field"><label>Appointments set</label><input type="number" id="tgA" inputmode="numeric" value="'+t.appt+'"></div>'+
-    '<div class="field"><label>Follow-ups</label><input type="number" id="tgF" inputmode="numeric" value="'+t.fup+'"></div>'+
-    '<div class="field"><label>Sold customers</label><input type="number" id="tgS" inputmode="numeric" value="'+t.sold+'"></div>'+
+    '<div class="field"><label>Doors knocked</label><input min="0" type="number" id="tgD" inputmode="numeric" value="'+t.doors+'"></div>'+
+    '<div class="field"><label>Conversations</label><input min="0" type="number" id="tgC" inputmode="numeric" value="'+t.conv+'"></div>'+
+    '<div class="field"><label>Appointments set</label><input min="0" type="number" id="tgA" inputmode="numeric" value="'+t.appt+'"></div>'+
+    '<div class="field"><label>Follow-ups</label><input min="0" type="number" id="tgF" inputmode="numeric" value="'+t.fup+'"></div>'+
+    '<div class="field"><label>Sold customers</label><input min="0" type="number" id="tgS" inputmode="numeric" value="'+t.sold+'"></div>'+
     '<button class="btn" id="tgSave" style="margin-top:10px">Save targets</button>'+
     '<button class="btn-line" id="tgReset" style="margin-top:8px">Reset to benchmark</button>'+
     '<button class="btn-line" style="margin-top:8px" onclick="closeSheet()">Cancel</button>');
   var sv=$('#tgSave'); if(sv)sv.onclick=function(){
-    state.mTarget={doors:+($('#tgD').value)||METRIC_DEF.doors, conv:+($('#tgC').value)||METRIC_DEF.conv,
-      appt:+($('#tgA').value)||METRIC_DEF.appt, fup:+($('#tgF').value)||METRIC_DEF.fup, sold:+($('#tgS').value)||METRIC_DEF.sold};
+    state.mTarget={doors:safeNum($('#tgD').value,10000)||METRIC_DEF.doors, conv:safeNum($('#tgC').value,10000)||METRIC_DEF.conv,
+      appt:safeNum($('#tgA').value,10000)||METRIC_DEF.appt, fup:safeNum($('#tgF').value,10000)||METRIC_DEF.fup, sold:safeNum($('#tgS').value,10000)||METRIC_DEF.sold};
     persist(); closeSheet(); renderMetrics(); toast('\u2713 Targets saved');
   };
   var rs=$('#tgReset'); if(rs)rs.onclick=function(){ state.mTarget=null; persist(); closeSheet(); renderMetrics(); toast('Targets reset to benchmark'); };
@@ -6351,7 +6399,16 @@ function addRepSheet(editId){
     }
   };
 }
-var ADMIN_HASH="64b37ce11dad44722295c16a1d1c26d202f9e74c598c6e0f468f44ffc658d6f9";
+/* Admin password check: SHA-256 of the password, then PBKDF2-HMAC-SHA-512 (210,000 rounds) with a random salt.
+   Only the salted result is stored, so guessing the password from this file is ~210,000x slower. */
+var ADMIN_SALT="c9408575ed9497585cc50f1218260867", ADMIN_CHECK="e52a3c469da3ae34294b408b3baf5a5e540dac3589427cbd73f395a1335f2f0e", ADMIN_FAILS=0, ADMIN_WAIT=0;
+function adminHash(str){
+  return sha256hex(str).then(function(h){ if(!h)return '';
+    var S=crypto.subtle, enc=new TextEncoder(), salt=new Uint8Array(ADMIN_SALT.match(/../g).map(function(x){return parseInt(x,16);}));
+    return S.importKey('raw',enc.encode(h),'PBKDF2',false,['deriveBits']).then(function(k){return S.deriveBits({name:'PBKDF2',salt:salt,iterations:210000,hash:'SHA-512'},k,256);})
+      .then(function(b){return Array.prototype.map.call(new Uint8Array(b),function(x){return ('0'+x.toString(16)).slice(-2);}).join('');});
+  }).catch(function(){return '';});
+}
 function sha256hex(str){
   try{
     return crypto.subtle.digest('SHA-256',new TextEncoder().encode(str)).then(function(buf){
@@ -6389,9 +6446,10 @@ function requireAdmin(cb,msg,action){
   );
   function go(){
     var v=($('#admPw')||{}).value||'';
-    sha256hex(v).then(function(h){
-      if(h===ADMIN_HASH){adminUnlocked=true;clearTimeout(window._admRelock);window._admRelock=setTimeout(function(){adminUnlocked=false;},10*60000);closeSheet();cb();}
-      else{toast('Wrong password');var i=$('#admPw');if(i){i.value='';i.focus();}}
+    var wait=ADMIN_WAIT-Date.now(); if(wait>0){toast('Too many tries — wait '+Math.ceil(wait/1000)+'s');return;}
+    adminHash(v).then(function(h){
+      if(h&&h===ADMIN_CHECK){ADMIN_FAILS=0;adminUnlocked=true;clearTimeout(window._admRelock);window._admRelock=setTimeout(function(){adminUnlocked=false;},10*60000);closeSheet();cb();}
+      else{ADMIN_FAILS++; if(ADMIN_FAILS>=5)ADMIN_WAIT=Date.now()+Math.min(900000,30000*Math.pow(2,ADMIN_FAILS-5)); toast('Wrong password');var i=$('#admPw');if(i){i.value='';i.focus();}}
     });
   }
   var btn=$('#admGo'); if(btn)btn.onclick=go;
@@ -7068,7 +7126,7 @@ function cloudPull(){
     .then(function(r){if(!r.ok)throw 0;return r.json();})
     .then(function(arr){
       var m={},feed=[];teamLocs={};teamPts=[];(arr||[]).forEach(function(row){
-        if(!row||!SAFE_ID.test(String(row.rep_id||'')))return; row.name=safeStr(row.name,60); row.color=safeColor(row.color);
+        if(!row||!SAFE_ID.test(String(row.rep_id||'')))return; row.name=safeStr(row.name,60); row.color=safeColor(row.color); row.stats=cleanStats(row.stats);
         if(row.rep_id===TERR_KEY){ if(row.stats&&row.stats.terr){state.territories=row.stats.terr;persist();drawTerritories();} return; }
         m[row.rep_id]={name:row.name,color:row.color,stats:row.stats};
         if(!state.reps.some(function(rr){return rr.id===row.rep_id;})&&row.stats){
@@ -7076,7 +7134,7 @@ function cloudPull(){
           if(row.stats.pts&&row.stats.pts.length)row.stats.pts.forEach(function(pp){teamPts.push(pp);});
         }
         if(row.stats&&row.stats.wins&&row.stats.wins.length){
-          row.stats.wins.forEach(function(w){ if(Date.now()-w.ts<7*86400000)feed.push({rep:row.name,color:row.color,d:safeStr(w.d,20),w:safeStr(w.w,200),c:Number(w.c)||0,ts:Number(w.ts)||0,id:safeStr(w.id,80)}); });
+          row.stats.wins.forEach(function(w){ var wt=safeNum(w.ts,9e15); if(Date.now()-wt<7*86400000)feed.push({rep:row.name,color:row.color,d:safeStr(w.d,20),w:safeStr(w.w,200),c:safeNum(w.c,1e6),ts:wt,id:safeStr(w.id,80)}); });
         }
       });
       cloudReps=m;
