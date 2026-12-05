@@ -1406,6 +1406,40 @@ function money(n){n=Number(n);return '$'+(isFinite(n)?n:0).toLocaleString();}
 var SAFE_ID=/^[A-Za-z0-9_.:-]{1,80}$/;
 function safeColor(c){c=String(c||'');return /^#[0-9a-fA-F]{3,8}$/.test(c)?c:'#8aa0b8';}
 function safeStr(v,max){return v==null?'':String(v).slice(0,max||2000);}
+/* Seeded records get the same id on every phone (hash of the address), so team sync never multiplies them. */
+function seedId(key){
+  var t=String(key||'').toLowerCase().replace(/\./g,'').replace(/\s+/g,' ').trim(), h1=0x811c9dc5, h2=0x01000193^t.length;
+  for(var i=0;i<t.length;i++){ var c=t.charCodeAt(i); h1=Math.imul(h1^c,16777619)>>>0; h2=Math.imul(h2^c,2246822519)>>>0; h2=(h2^(h2>>>13))>>>0; }
+  return 'sd_'+('0000000'+h1.toString(16)).slice(-8)+('0000000'+h2.toString(16)).slice(-8);
+}
+/* Older versions gave each phone its own copy of every seeded home, and sync spread them to every teammate.
+   Keep one copy per home: any copy a rep has worked stays; among untouched copies the shared-id one
+   (or else the lowest id, so every phone picks the same) stays. The rest are removed and tombstoned. */
+function dedupeSeeds(){
+  var norm=function(a){return String(a||'').toLowerCase().replace(/\./g,'').replace(/\s+/g,' ').trim();};
+  var groups={}, any=false;
+  state.knocks.forEach(function(k){
+    if(!k||(k.source!=='seed'&&k.source!=='seed-newhomes')||!k.address)return;
+    var g=norm(k.address)+'|'+(k.source==='seed-newhomes'?norm(k.firstName):'');
+    (groups[g]||(groups[g]=[])).push(k); if(groups[g].length>1)any=true;
+  });
+  if(!any)return [];
+  var drop={}, dropped=[];
+  Object.keys(groups).forEach(function(g){
+    var L=groups[g]; if(L.length<2)return;
+    var nc={}; L.forEach(function(k){var n=String(k.notes||'');nc[n]=(nc[n]||0)+1;});
+    var seedNote=Object.keys(nc).sort(function(a,b){return nc[b]-nc[a];})[0];
+    var DEF={newowner:1,'new':1,lead:1,newhome:1};
+    var touched=function(k){return !DEF[k.disp]||!!String(k.phone||'').trim()||!!k.schedule||(k.products&&k.products.length)||String(k.notes||'')!==seedNote;};
+    var worked=L.filter(touched), fresh=L.filter(function(k){return !touched(k);});
+    var keep=worked.length?null:fresh.slice().sort(function(a,b){
+      var as=/^sd_/.test(a.id)?0:1, bs=/^sd_/.test(b.id)?0:1; return as-bs||(a.id<b.id?-1:a.id>b.id?1:0); })[0];
+    fresh.forEach(function(k){ if(k!==keep){drop[k.id]=1;dropped.push(k);} });
+  });
+  if(!dropped.length)return [];
+  state.knocks=state.knocks.filter(function(k){return !drop[k.id];});
+  return dropped;
+}
 function safeNum(v,max){v=Number(v);return isFinite(v)&&v>0?Math.min(v,max||1e7):0;}
 function safeLat(v){v=Number(v);return isFinite(v)&&v>=-90&&v<=90?v:null;}
 function safeLng(v){v=Number(v);return isFinite(v)&&v>=-180&&v<=180?v:null;}
@@ -1452,6 +1486,10 @@ function sanitizeKnock(k){
   if(o.soldDate!=null){o.soldDate=safeStr(o.soldDate,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(o.soldDate))delete o.soldDate;}
   if(o.soldPrice!=null){var sp=Number(o.soldPrice);if(isFinite(sp)&&sp>=0)o.soldPrice=sp;else delete o.soldPrice;}
   if(typeof DMAP!=='undefined'&&!DMAP[o.disp])o.disp='lead';
+  if(o.dispLog!=null){ o.dispLog=Array.isArray(o.dispLog)?o.dispLog.slice(-50).map(function(e){
+      if(!e||typeof e!=='object')return null; var d=String(e.d||''); if(typeof DMAP!=='undefined'&&!DMAP[d])return null;
+      var ts=safeNum(e.ts,9e15); if(ts<1e12)return null;
+      return {d:d,by:SAFE_ID.test(String(e.by||''))?String(e.by):'',n:safeStr(e.n,60),ts:ts}; }).filter(Boolean):[]; }
   ['ts','updatedTs'].forEach(function(f){ if(o[f]!=null)o[f]=safeNum(o[f],9e15); });
   if(o.commission!=null)o.commission=safeNum(o.commission,50000);
   if(o.lat!=null)o.lat=safeLat(o.lat); if(o.lng!=null)o.lng=safeLng(o.lng);
@@ -1818,7 +1856,7 @@ var SEED_SOLD=[["","17877 Cabazon Rd, Apple Valley, CA 92307","Recently sold 9/1
     SEED_SOLD.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -1848,7 +1886,7 @@ var SEED_SOLD_BB=[["", "926 Robinhood Blvd, Big Bear City, CA 92314", "Recently 
     SEED_SOLD_BB.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -1878,7 +1916,7 @@ var SEED_SOLD_BB_20261002=[["", "805 W Big Bear Blvd, Big Bear City, CA 92314", 
     SEED_SOLD_BB_20261002.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -1908,7 +1946,7 @@ var SEED_SOLD_BB_20261003=[["", "1017 W Rainbow Blvd, Big Bear City, CA 92314", 
     SEED_SOLD_BB_20261003.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -1938,7 +1976,7 @@ var SEED_SOLD_BB_20261010=[["","265 Eagle Dr, Big Bear Lake, CA 92315","Recently
     SEED_SOLD_BB_20261010.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -1967,7 +2005,7 @@ var SEED_SOLD_BB_20261015=[["", "40153 Lakeview Dr, Big Bear Lake, CA 92315", "R
     SEED_SOLD_BB_20261015.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -1996,7 +2034,7 @@ var SEED_SOLD_VVHES_20261015=[["", "12745 Yellowstone, Victorville, CA 92395", "
     SEED_SOLD_VVHES_20261015.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -2025,7 +2063,7 @@ var SEED_NEW_VVHES_20261015=[["", "12458 Spring Valley Pkwy, Victorville, CA 923
     SEED_NEW_VVHES_20261015.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       state.knocks.push(rec); added.push(rec);
@@ -2054,7 +2092,7 @@ var SEED_SOLD_LV_20261016=[["","32842 Emerald Rd, Lucerne Valley, CA 92356","Rec
     SEED_SOLD_LV_20261016.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -2083,7 +2121,7 @@ var SEED_SOLD_PASS_20261020=[["", "475 E San Andreas Rd, Banning, CA 92220", "Re
     SEED_SOLD_PASS_20261020.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -2112,7 +2150,7 @@ var SEED_SOLD_HD_20261021=[["", "14150 Apple Valley Rd, Apple Valley, CA 92307",
     SEED_SOLD_HD_20261021.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -2141,7 +2179,7 @@ var SEED_SOLD_MTN_20261022=[["", "853 Los Angeles, Sugarloaf, CA 92386", "Recent
     SEED_SOLD_MTN_20261022.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -2170,7 +2208,7 @@ var SEED_SOLD_RED_20261022=[["", "7904 San Benito St, Highland, CA 92346", "Rece
     SEED_SOLD_RED_20261022.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       toNewOwner(rec); state.knocks.push(rec); added.push(rec);
@@ -2199,7 +2237,7 @@ var SEED_NEW_BB_20261107=[["", "39207 Robin Rd, Big Bear Lake, CA 92315", "Sold 
     SEED_NEW_BB_20261107.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       state.knocks.push(rec); added.push(rec);
@@ -2228,7 +2266,7 @@ var SEED_NEW_VV_20261107=[["", "13437 Earl Way, Victorville, CA 92395", "Sold 11
     SEED_NEW_VV_20261107.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       state.knocks.push(rec); added.push(rec);
@@ -2257,7 +2295,7 @@ var SEED_NEW_MV_20261107=[["", "23849 Dracaea Ave, Moreno Valley, CA 92553", "So
     SEED_NEW_MV_20261107.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       state.knocks.push(rec); added.push(rec);
@@ -2306,7 +2344,7 @@ var SEED_NEW_LARS_20261109=[["", "28975 Lassen Dr, Lake Arrowhead, CA 92352", "S
     SEED_NEW_LARS_20261109.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       state.knocks.push(rec); added.push(rec);
@@ -2338,7 +2376,7 @@ var SEED_SOLD_TGT_20261121=[["","16683 Dara Ave, Chino, CA 91708","Sold 9/17/25 
     SEED_SOLD_TGT_20261121.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase().replace(/\./g,'').replace(/\s+/g,' ');
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
         firstName:'',address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       state.knocks.push(rec); added.push(rec);
@@ -2390,7 +2428,7 @@ var SEED_NO_BB_20261126=[["610 St Moritz Dr, Big Bear Lake, CA 92315", "2026-11-
     SEED_NO_BB_20261126.forEach(function(r){
       var addr=String(r[0]||'').trim(), key=norm(addr);
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:'',soldDate:r[1],soldPrice:r[2],schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       state.knocks.push(rec); added.push(rec);
@@ -2421,7 +2459,7 @@ var SEED_NO_LB_20261126=[["6308 E Eliot, Long Beach, CA 90803", "2026-11-25", 16
     SEED_NO_LB_20261126.forEach(function(r){
       var addr=String(r[0]||'').trim(), key=norm(addr);
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:'',soldDate:r[1],soldPrice:r[2],schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       state.knocks.push(rec); added.push(rec);
@@ -2452,7 +2490,7 @@ var SEED_NO_LA_20261126=[["170 Fairway, Lake Arrowhead, CA 92352", "2026-11-26",
     SEED_NO_LA_20261126.forEach(function(r){
       var addr=String(r[0]||'').trim(), key=norm(addr);
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:'',soldDate:r[1],soldPrice:r[2],schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       state.knocks.push(rec); added.push(rec);
@@ -2483,7 +2521,7 @@ var SEED_NO_JT_20261126=[["4728 Avenida Del Sol, Joshua Tree, CA 92252", "2026-1
     SEED_NO_JT_20261126.forEach(function(r){
       var addr=String(r[0]||'').trim(), key=norm(addr);
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:'',soldDate:r[1],soldPrice:r[2],schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       state.knocks.push(rec); added.push(rec);
@@ -2514,7 +2552,7 @@ var SEED_NO_MV_20261130=[["23034 Mansfield, Moreno Valley, CA 92557", "2026-11-2
     SEED_NO_MV_20261130.forEach(function(r){
       var addr=String(r[0]||'').trim(), key=norm(addr);
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newowner',
         firstName:'',address:addr,phone:'',notes:'',soldDate:r[1],soldPrice:r[2],schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed'};
       state.knocks.push(rec); added.push(rec);
@@ -2544,7 +2582,7 @@ var SEED_NEWHOMES_20261018=[["Somerset", "10525 Sea Venture Way, Victorville, CA
     SEED_NEWHOMES_20261018.forEach(function(r){
       var nm=String(r[0]||'').trim(), addr=String(r[1]||'').trim(), key=(nm+'|'+addr).toLowerCase();
       if(!nm||!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newhome',
+      var rec={id:seedId(nm+'|'+addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'newhome',
         firstName:nm,address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},lat:null,lng:null,source:'seed-newhomes'};
       if(/^Apple Valley \(TMT/.test(nm)){ rec.lat=34.586961; rec.lng=-117.126475; }
@@ -2604,7 +2642,7 @@ var SEED_LEADS=[["Navajo Tire Auto Repair","13651 Navajo Rd, Apple Valley, CA 92
     SEED_LEADS.forEach(function(r){
       var addr=String(r[1]||'').trim(), key=addr.toLowerCase();
       if(!addr||seen[key])return; seen[key]=1;
-      var rec={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
+      var rec={id:seedId(addr),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:'new',
         firstName:String(r[0]||''),address:addr,phone:'',notes:String(r[2]||''),schedule:null,
         products:[],vas:[],commission:0,qty:{},
         lat:(typeof r[3]==='number')?r[3]:null,lng:(typeof r[4]==='number')?r[4]:null,source:'seed'};
@@ -2940,6 +2978,20 @@ function runGeoQueue(){
 }
 
 /* ════════ KNOCK ACTIONS ════════ */
+/* Disposition history: every disposition a lead gets, with the rep who set it and when (newest kept, max 50). */
+function dispEntry(disp,repId,ts){ return {d:disp,by:repId||'',n:safeStr(repName(repId),60),ts:ts||Date.now()}; }
+function dispLogAdd(k,disp){
+  if(!k)return;
+  var L=Array.isArray(k.dispLog)?k.dispLog:[];
+  if(!L.length&&k.disp&&k.disp!==disp)L.push(dispEntry(k.disp,k.repId,k.ts));   /* older lead: record how it started */
+  L.push(dispEntry(disp,state.currentRepId));
+  k.dispLog=L.slice(-50);
+}
+function mergeDispLogs(a,b){
+  var seen={}, out=[];
+  (a||[]).concat(b||[]).forEach(function(e){ if(!e)return; var key=e.ts+'|'+e.by+'|'+e.d; if(!seen[key]){seen[key]=1;out.push(e);} });
+  return out.sort(function(x,y){return x.ts-y.ts;}).slice(-50);
+}
 function addKnock(obj){
   var k={id:uid(),ts:Date.now(),updatedTs:Date.now(),repId:state.currentRepId,disp:obj.disp,
     firstName:obj.firstName||'',address:obj.address||'',phone:obj.phone||'',
@@ -2949,6 +3001,7 @@ function addKnock(obj){
     lat:obj.lat!=null?obj.lat:(curPos?curPos.lat:null),
     lng:obj.lng!=null?obj.lng:(curPos?curPos.lng:null)};
   ['consent','consentTs','chuzoEntered','soldDate','soldPrice','referrals','objections','event'].forEach(function(f){ if(obj[f]!=null)k[f]=obj[f]; });
+  k.dispLog=[dispEntry(k.disp,state.currentRepId,k.ts)];
   state.knocks.push(k);
   persist();renderAll();refreshMarkers();
   leadsPushOne(k);
@@ -2959,6 +3012,7 @@ function addKnock(obj){
 function updateKnock(id,patch){
   var k=state.knocks.filter(function(x){return x.id===id;})[0];
   if(!k)return;
+  if(patch.disp&&patch.disp!==k.disp)dispLogAdd(k,patch.disp);
   Object.keys(patch).forEach(function(p){k[p]=patch[p];});
   k.updatedTs=Date.now();
   persist();renderAll();refreshMarkers();
@@ -3297,6 +3351,13 @@ function openKnockSheet(id){
   if(k.vas&&k.vas.length)rows+='<div class="kv"><span class="k">Value-Added</span><span class="v">'+k.vas.map(esc).join('<br>')+'</span></div>';
   if(k.commission)rows+='<div class="kv"><span class="k">Commission</span><span class="v" style="color:var(--green)">'+money(k.commission)+'</span></div>';
   if(k.notes)rows+='<div class="kv"><span class="k">Notes</span><span class="v">'+esc(k.notes)+'</span></div>';
+  var dl=Array.isArray(k.dispLog)&&k.dispLog.length?k.dispLog:null;
+  var lastBy=dl?(dl[dl.length-1].n||repName(dl[dl.length-1].by)):(k.source&&/^seed/.test(k.source)?'':repName(k.repId));
+  if(lastBy)rows+='<div class="kv"><span class="k">Dispositioned by</span><span class="v">'+esc(lastBy)+'</span></div>';
+  if(dl)rows+='<div class="kv"><span class="k">History</span><span class="v">'+dl.slice().reverse().map(function(e){
+      var dd=DMAP[e.d]||{icon:'•',label:e.d};
+      return dd.icon+' <b>'+esc(dd.label)+'</b> \u00b7 '+esc(e.n||repName(e.by))+'<br><span style="opacity:.7;font-size:12px">'+fmtDateLong(e.ts)+' \u00b7 '+fmtTime(e.ts)+'</span>';
+    }).join('<div style="height:6px"></div>')+'</span></div>';
   if(k.lat!=null)rows+='<div class="kv"><span class="k">Coordinates</span><span class="v">'+k.lat.toFixed(5)+', '+k.lng.toFixed(5)+'</span></div>';
   var nav=k.lat!=null?'<button class="btn-line" id="ksNav" style="margin-bottom:9px">🧭 Navigate Here</button>':'';
   var calBtn=k.schedule?'<button class="btn-line" id="ksCal" style="margin-bottom:9px">📅 Add to calendar</button>':'';
@@ -7120,11 +7181,18 @@ function cloudPushSoon(){
   clearTimeout(cloudTimer);
   cloudTimer=setTimeout(cloudPush,1400);
 }
+/* Team leaderboard refreshes at most once every 30 minutes, whatever asks for it (timer, opening the app or the Board tab). */
+var _lbLastTxt='', _lbLastPull=0, LB_EVERY=30*60000;
 function cloudPull(){
   if(!cloudReady())return;
+  if(Date.now()-_lbLastPull<LB_EVERY)return;
+  _lbLastPull=Date.now();
   fetch(cloudBase()+'/rest/v1/'+SUPA_TABLE+'?select=rep_id,name,color,stats',{headers:cloudHeaders()})
-    .then(function(r){if(!r.ok)throw 0;return r.json();})
-    .then(function(arr){
+    .then(function(r){if(!r.ok)throw 0;return r.text();})
+    .then(function(txt){
+      /* Nothing changed since the last pull: skip parsing and redrawing. */
+      if(txt===_lbLastTxt){cloudStatus('live');return;}
+      _lbLastTxt=txt; var arr=JSON.parse(txt);
       var m={},feed=[];teamLocs={};teamPts=[];(arr||[]).forEach(function(row){
         if(!row||!SAFE_ID.test(String(row.rep_id||'')))return; row.name=safeStr(row.name,60); row.color=safeColor(row.color); row.stats=cleanStats(row.stats);
         if(row.rep_id===TERR_KEY){ if(row.stats&&row.stats.terr){state.territories=row.stats.terr;persist();drawTerritories();} return; }
@@ -7140,14 +7208,14 @@ function cloudPull(){
       cloudReps=m;
       teamFeed=feed.sort(function(a,b){return b.ts-a.ts;}).slice(0,40);
       cloudStatus('live');renderLeaderboard();renderTeamFeed();if(teamLayerOn)drawTeamLayer();
-    }).catch(function(){cloudStatus('offline');});
+    }).catch(function(){_lbLastPull=0;cloudStatus('offline');});
 }
 function cloudStart(){
   if(cloudPollTimer){clearInterval(cloudPollTimer);cloudPollTimer=null;}
   if(cloudReady()){
     cloudStatus('connecting');
     cloudPull();cloudPush();
-    cloudPollTimer=setInterval(function(){ if(!document.hidden)cloudPull(); },8000);
+    cloudPollTimer=setInterval(function(){ if(!document.hidden)cloudPull(); },60000);
     leadsStart();
   }else{cloudReps={};leadsStop();}
 }
@@ -7200,19 +7268,24 @@ function applyLeads(arr){
     }else if(row.data&&typeof row.data==='object'){
       var dd=sanitizeKnock(row.data); if(!dd||dd.id!==row.id)return;
       if(!local){ state.knocks.push(dd); byId[row.id]=dd; changed=true; }
-      else if((local.updatedTs||local.ts||0)<rts){ state.knocks[state.knocks.indexOf(local)]=dd; byId[row.id]=dd; changed=true; }
+      else if((local.updatedTs||local.ts||0)<rts){ if(local.dispLog||dd.dispLog)dd.dispLog=mergeDispLogs(local.dispLog,dd.dispLog); state.knocks[state.knocks.indexOf(local)]=dd; byId[row.id]=dd; changed=true; }
     }
   });
-  if(changed){ persist({fromSync:true}); renderAll(); refreshMarkers(); }
+  if(changed){
+    var dup=dedupeSeeds(); dup.forEach(function(k){leadsPushTomb(k.id);});
+    persist({fromSync:true}); renderAll(); refreshMarkers();
+  }
 }
 /* Incremental lead sync. The old version downloaded the WHOLE team table (~1.5 MB) every 5 s.
    Now: one full download at most every 30 min, and in between only rows changed since the last pull
-   (with a 10-minute overlap so a phone with a slightly-off clock is still caught). */
-var LEADS_FULL_EVERY=30*60000, LEADS_OVERLAP=10*60000, _leadsBusy=false;
+   (with a 6-minute overlap so a phone with a slightly-off clock is still caught). Checked every 5 minutes. */
+var LEADS_FULL_EVERY=30*60000, LEADS_OVERLAP=6*60000, LEADS_EVERY=5*60000, _leadsLastPull=0, _leadsBusy=false;
 function leadsMaxTs(arr){ var mx=0; (arr||[]).forEach(function(r){ var t=Number(r&&r.updated_ts)||0; if(t>mx)mx=t; }); return mx; }
 function leadsPull(forceFull,fromPoll){
   if(!cloudReady()||_leadsBusy)return;
   if(fromPoll&&document.hidden)return;
+  if(!forceFull&&Date.now()-_leadsLastPull<LEADS_EVERY)return;
+  _leadsLastPull=Date.now();
   var sy=state._leadSync||(state._leadSync={since:0,full:0,pushed:0});
   var full=forceFull||!sy.since||(Date.now()-(sy.full||0)>LEADS_FULL_EVERY);
   var url=cloudBase()+'/rest/v1/'+SUPA_LEADS+'?select=id,data,updated_ts,deleted';
@@ -7227,7 +7300,7 @@ function leadsPull(forceFull,fromPoll){
       applyLeads(arr); cloudStatus('live');
       return arr;
     })
-    .catch(function(st){ _leadsBusy=false; cloudStatus('offline'); throw st; });
+    .catch(function(st){ _leadsBusy=false; _leadsLastPull=0; cloudStatus('offline'); throw st; });
 }
 function leadsStart(){
   if(leadsPollTimer){clearInterval(leadsPollTimer);leadsPollTimer=null;}
@@ -7243,7 +7316,7 @@ function leadsStart(){
     .catch(function(st){ cloudStatus('offline');
       if((st===401||st===403)&&!authed()&&!window._signNudged){ window._signNudged=1;
         setTimeout(function(){ try{toast('<b>\ud83d\udd10 Sign in to sync leads</b> \u2014 the team database now requires a rep login','Sign in',function(){authSheet();},9000);}catch(e){} },2500); } });
-  leadsPollTimer=setInterval(function(){leadsPull(false,true);},10000);
+  leadsPollTimer=setInterval(function(){leadsPull(false,true);},60000);
 }
 document.addEventListener('visibilitychange',function(){ if(!document.hidden&&cloudReady()){ try{cloudPull();}catch(e){} try{leadsPull(false);}catch(e){} } });
 function leadsStop(){ if(leadsPollTimer){clearInterval(leadsPollTimer);leadsPollTimer=null;} }
@@ -7940,6 +8013,8 @@ function renderStaleTab(name){ if(_tabStale[name]&&_tabRender[name]){ _tabStale[
 
 /* ════════ INIT ════════ */
 function init(){
+  var dupSeeds=dedupeSeeds();
+  if(dupSeeds.length){ persist(); setTimeout(function(){ dupSeeds.forEach(function(k){leadsPushTomb(k.id);}); },2500); }
   backupNudge();
   if(activeSession())startMileTracking();
   authInit();
